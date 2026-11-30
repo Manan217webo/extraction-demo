@@ -133,6 +133,14 @@
       if (current) current.tabIndex = 0;
     }
 
+    function folderError(error) {
+      ui.toast({
+        message: "Couldn't open that folder",
+        detail: (error && (error.detail || error.message)) || "The file server didn't answer. Try again in a moment.",
+        kind: "error",
+      });
+    }
+
     function treeNode(src, nodePath, label, depth, isCurrentSource) {
       const id = String(src.id);
       const open = isCurrentSource && expandedFor(id).has(nodePath);
@@ -178,7 +186,12 @@
         li.appendChild(group);
       } else if (open && !dirs) {
         li.appendChild(h("div", { class: "wh-tree-loading", style: { "--depth": String(depth + 1) } }, ui.spinner(12), "Loading…"));
-        browse(id, nodePath).then(renderTree).catch(() => {});
+        browse(id, nodePath).then(renderTree).catch((error) => {
+          // Never leave a folder spinning: close it and say why.
+          expandedFor(id).delete(nodePath);
+          folderError(error);
+          renderTree();
+        });
       }
       return li;
     }
@@ -191,8 +204,9 @@
         set.add(nodePath);
         try {
           await browse(id, nodePath);
-        } catch {
-          /* the node shows its loading row; a retry happens on next render */
+        } catch (error) {
+          set.delete(nodePath);
+          folderError(error);
         }
       }
       renderTree();
