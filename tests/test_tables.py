@@ -215,3 +215,21 @@ def test_a_value_in_a_row_without_edc_cells_warns_instead_of_vanishing():
     sent, warnings = _save(definition, form)
     assert sent == {}
     assert any("row 2" in w and "Medication" in w for w in warnings)
+
+
+def test_a_cell_missing_from_an_existing_row_is_not_reported_as_a_missing_row():
+    """Vital signs print "Unit" on the temperature row only. A value in another
+    row's Unit has no cell to go to, but that row is in the EDC: no warning."""
+    fields = [{"field_id": 1, "field_name": "Vitals", "control_type": "table", "field_col": 1,
+               "field_row": 1, "field_seq": 4}]
+    fields += [_cell(11, "Pulse", 1, 1, control="label"), _cell(12, "Result", 1, 2),
+               _cell(21, "Temperature", 2, 1, control="label"), _cell(22, "Result", 2, 2),
+               _cell(23, "Unit", 2, 3)]
+    crf = {"crfId": 60, "crfName": "VITAL SIGNS", "crf_seq": 1, "fields": fields}
+    definition = visit_forms.build_definition(_visit(crf), [])
+    sid, gid, ids = _ids(definition)
+    reads = [_read(sid, gid, 1, ids["Unit"], "C"), _read(sid, gid, 2, ids["Unit"], "C"),
+             _read(sid, gid, 1, ids["Result"], "72")]
+    sent, warnings = _save(definition, mapping.build_form(definition, reads, None))
+    assert sent == {12: "72", 23: "C"}
+    assert warnings == []

@@ -760,8 +760,13 @@ def build_save(definition: dict[str, Any], form: dict[str, Any],
                 if field.get("value") is not None and field.get("edc_index") is not None:
                     warnings.append(f"“{field['label']}” has no field in the EDC and was not sent.")
                 elif field.get("value") is not None and row is not None \
-                        and not field.get("row_name"):
-                    # A table row the EDC holds no cells for: never lose it quietly.
+                        and not field.get("row_name") \
+                        and not any(k.startswith(addr.rsplit("|", 1)[0] + "|") for k in address):
+                    # A whole table row the EDC holds no cells for (a dynamic
+                    # table not yet grown to fit): never lose it quietly. A row
+                    # that exists but lacks this one cell — "Unit" printed only
+                    # on the temperature row — is a cell that isn't there, not
+                    # a missing row.
                     warnings.append(f"“{field['label']}” in row {row} of {meta['crfName']} has "
                                     "no field in the EDC and was not sent. Add the row in the "
                                     "EDC, then submit again.")
