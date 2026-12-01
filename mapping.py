@@ -18,6 +18,59 @@ import cronos
 
 LOW_CONFIDENCE = 0.6
 
+# ------------------------------------------------------------- type matching
+#
+# A value that doesn't fit what the EDC field takes is kept as read, but its
+# confidence is capped so the reviewer looks at it: a decimal where the EDC
+# wants a whole number, more decimals than it takes, a number with stray
+# characters ("120/80" in a systolic field, "7O" for 70), text longer than
+# the field allows, a date or option it can't hold.
+TYPE_CONFIDENCE = 0.4
+TYPE_ISSUES = {"not_a_number", "decimal_not_allowed", "too_many_decimals", "type_mismatch",
+               "too_long", "unrecognised_date", "unrecognised_time", "not_an_allowed_option"}
+# A loose option match ("Abnormal, CS" → "Abnormal, clinically significant") is
+# probably right, but worth a look.
+LOOSE_CONFIDENCE = 0.55
+
+# What a number may carry besides its digits: a unit or a sign written after it.
+_UNIT_TAIL = re.compile(r"[\s°%a-zA-Zµ/.()]*")
+
+# Until the EDC states a field's precision, clinical sense decides it from the
+# field's name (or its table row's): counts and pressures are whole numbers, a
+# temperature takes one decimal.
+_WHOLE_NUMBER_NAMES = re.compile(
+    r"\b(pulse|heart\s*rate|respirat\w*|systolic|diastolic|spo2|sp02|oxygen\s+saturation|"
+    r"saturation|age|s\.?\s?no|serial)\b", re.I)
+_ONE_DECIMAL_NAMES = re.compile(r"\btemp(erature)?\b", re.I)
+
+
+def expected_decimals(field: dict[str, Any], context: str = "") -> Optional[int]:
+    """How many decimal places the EDC field takes, or None when it doesn't say
+    and the name gives no clue. `context` is the table row's name, if any."""
+    if field.get("decimals") is not None:
+        try:
+            return max(0, int(field["decimals"]))
+        except (TypeError, ValueError):
+            return None
+    if field.get("type") != "number":
+        return None
+    name = f"{context} {field.get('label') or ''}"
+    if _WHOLE_NUMBER_NAMES.search(name):
+        return 0
+    if _ONE_DECIMAL_NAMES.search(name):
+        return 1
+    return None
+
+
+def cap_for_type(confidence: Optional[float], issues: list[str]) -> Optional[float]:
+    if confidence is None:
+        return None
+    if set(issues) & TYPE_ISSUES:
+        return min(confidence, TYPE_CONFIDENCE)
+    if "option_matched_loosely" in issues:
+        return min(confidence, LOOSE_CONFIDENCE)
+    return confidence
+
 # How the parser writes tick boxes. `[no]` is an EMPTY box, not the answer "No".
 _TICKED = re.compile(r"\[\s*(?:x|X|yes)\s*\]")
 _UNTICKED = re.compile(r"\[\s*(?:|no)\s*\]")
@@ -115,6 +168,22 @@ def _coerce(value: Any, field: dict[str, Any]) -> tuple[Any, list[str]]:
             issues.append("below_expected_range")
         if high is not None and number > high:
             issues.append("above_expected_range")
+        # Anything but the number and a unit after it ("120/80", "7O") means
+        # the read isn't a plain number of the kind the EDC stores.
+        written = text.replace(",", ".")
+        before, after = written[:match.start()].strip(), written[match.end():]
+        # "<5" or "~5" is not the number 5; "7O" or "12l" is a digit misread
+        # as a letter. Neither is what the EDC's number field would store.
+        if before not in ("", "+") or not _UNIT_TAIL.fullmatch(after) \
+                or re.search(r"\d", after) or re.match(r"[OolIBZS]+(?![a-z])", after):
+            issues.append("type_mismatch")
+        decimals = field.get("decimals")
+        if decimals is not None and "." in match.group(0):
+            places = len(match.group(0).split(".", 1)[1])
+            if int(decimals) == 0:
+                issues.append("decimal_not_allowed")
+            elif places > int(decimals):
+                issues.append("too_many_decimals")
         # Kept as the characters that were written, not as a float. A pulse of
         # "088" is transcribed as 088: turning it into 88 changed the record on
         # every round trip, and the EDC received something the page never said.
@@ -157,6 +226,12 @@ def _coerce(value: Any, field: dict[str, Any]) -> tuple[Any, list[str]]:
                 return option, ["option_matched_loosely"]
         return text, ["not_an_allowed_option"]
 
+    limit = field.get("max_length")
+    try:
+        if limit is not None and len(text) > int(limit):
+            issues.append("too_long")
+    except (TypeError, ValueError):
+        pass
     return text, issues
 
 
@@ -209,7 +284,10 @@ def _reading_issues(reading: Optional[dict[str, Any]]) -> list[str]:
 
 def _build_field(field: dict[str, Any], row: Optional[dict[str, Any]],
                  index: Optional[anchors.PageIndex], key: str,
-                 region: Optional[list] = None) -> dict[str, Any]:
+                 region: Optional[list] = None, context: str = "") -> dict[str, Any]:
+    decimals = expected_decimals(field, context)
+    if decimals is not None and field.get("decimals") is None:
+        field = {**field, "decimals": decimals}
     raw = (row or {}).get("value")
     if (field.get("type") in {"select", "radio"}
             and _unticked_only((row or {}).get("evidence"))):
@@ -217,7 +295,7 @@ def _build_field(field: dict[str, Any], row: Optional[dict[str, Any]],
     value, issues = _coerce(raw, field)
     if raw is None and (row or {}).get("value") is not None:
         issues.append("no_option_ticked")
-    confidence = (row or {}).get("confidence")
+    confidence = cap_for_type((row or {}).get("confidence"), issues)
 
     source: dict[str, Any] = {"evidence": (row or {}).get("evidence"),
                               "locator": (row or {}).get("locator"),
@@ -267,7 +345,7 @@ def _build_field(field: dict[str, Any], row: Optional[dict[str, Any]],
     }
     if reading:
         built["reading"] = reading
-    for key in ("unit", "options", "required", "min", "max", "derived"):
+    for key in ("unit", "options", "required", "min", "max", "derived", "decimals", "max_length"):
         if field.get(key) is not None:
             built[key] = field[key]
     return built
@@ -385,6 +463,7 @@ def build_form(form: dict[str, Any], rows: list[dict[str, Any]],
                            for field in group.get("fields") or [])
                 ]
             built_instances = []
+            row_names = group.get("row_names") or []
             for number, instance in enumerate(kept, start=1):
                 built_instances.append({
                     "instance": number,
@@ -399,6 +478,9 @@ def build_form(form: dict[str, Any], rows: list[dict[str, Any]],
                             index,
                             f"{section_id}.{group_id}.{number}.{field['field_id']}",
                             region,
+                            # The row's name ("Pulse rate") says what a "Result" holds.
+                            context=row_names[instance - 1]
+                            if 0 < instance <= len(row_names) else "",
                         )
                         for field in group.get("fields") or []
                     ],
@@ -523,7 +605,7 @@ def summarise(*containers: Any) -> dict[str, Any]:
 
 # --------------------------------------------------------------------------- export
 
-_UI_ONLY_FIELD_KEYS = ("options", "min", "max", "required", "derived")
+_UI_ONLY_FIELD_KEYS = ("options", "min", "max", "required", "derived", "decimals", "max_length")
 
 
 def for_export(payload: dict[str, Any], slim: bool = False) -> dict[str, Any]:
@@ -609,7 +691,8 @@ def revalidate(payload: dict[str, Any]) -> dict[str, Any]:
             field["status"] = field.get("status") if edited else "extracted"
             if not source.get("anchored") and not edited:
                 issues.append("not_located_on_page")
-            confidence = field.get("confidence")
+            confidence = cap_for_type(field.get("confidence"), issues)
+            field["confidence"] = confidence
             if confidence is not None and confidence < LOW_CONFIDENCE:
                 issues.append("low_confidence")
             if field.get("required") and value in (None, ""):

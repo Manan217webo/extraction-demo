@@ -109,3 +109,31 @@ the EDC has its own limit, send it as `vAttributes.max_rows`.
 - `fields.form_prompt` — tells the reader to read every filled row.
 - `edc._fixture_save` — the sample EDC implements this contract, for development.
 - `tests/test_tables.py` — the contract as tests.
+
+---
+
+# Field formats — what eSource assumes from the EDC
+
+eSource checks every value against what its EDC field can hold. A value that
+doesn't fit is kept as read but flagged, and its confidence is capped at 40%
+so the reviewer checks it: a decimal where a whole number is expected, more
+decimal places than allowed, a number with stray characters (`120/80`, `7O`,
+`<5`), text longer than the field allows.
+
+We assume the EDC states a number field's precision in its `vAttributes`, in
+any one of these forms:
+
+```json
+{ "decimals": 1 }          // or "decimal_places" / "precision"
+{ "data-type": "integer" } // whole numbers
+{ "step": "0.1" }          // one decimal; "1" = whole numbers
+{ "format": "##.#" }       // one decimal
+```
+
+and a text field's length as `"max"` (already sent today).
+
+**Until it does**, eSource decides by the field's (or its table row's) name:
+pulse, heart rate, respiratory rate, systolic and diastolic pressure, SpO₂,
+age and serial number are whole numbers; temperature takes one decimal; any
+other number takes any precision. This lives in `mapping.expected_decimals`
+and `visit_forms._decimals`.

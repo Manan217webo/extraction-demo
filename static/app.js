@@ -498,6 +498,10 @@ const ISSUE_TEXT = {
   date_in_future: "date is in the future",
   date_too_old: "date is implausibly old",
   age_over_limit: "age is over 100 years",
+  decimal_not_allowed: "decimal, but the EDC takes a whole number",
+  too_many_decimals: "more decimal places than the EDC takes",
+  type_mismatch: "not a plain number — check the page",
+  too_long: "longer than the EDC field allows",
 };
 // Raised by how the value was read rather than by what it is.
 const READING_ISSUES = new Set([
@@ -509,6 +513,7 @@ const CHECK_ISSUES = new Set([
   "implausible_value", "unit_mismatch", "systolic_not_above_diastolic",
   "contradicts_section", "nothing_recorded", "missing_when_abnormal",
   "answered_when_normal", "date_in_future", "date_too_old", "age_over_limit",
+  "decimal_not_allowed", "too_many_decimals", "type_mismatch", "too_long",
 ]);
 
 /* Values in a section a reviewer should look at before saving. */

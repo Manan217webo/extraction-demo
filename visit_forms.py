@@ -313,7 +313,33 @@ def _structured_field(field: dict[str, Any], field_id: str) -> dict[str, Any]:
         built["options"] = options
     if attributes.get("max"):
         built["max_length"] = attributes["max"]
+    decimals = _decimals(attributes)
+    if built["type"] == "number" and decimals is not None:
+        built["decimals"] = decimals
     return built
+
+
+def _decimals(attributes: dict[str, Any]) -> Optional[int]:
+    """Decimal places a number field takes, if the EDC says (assumed attribute
+    names: decimals / decimal_places / precision, data-type integer, step, or
+    a format mask such as "##.#")."""
+    for key in ("decimals", "decimal_places", "decimalPlaces", "data-decimals", "precision"):
+        value = _int(attributes.get(key))
+        if value is not None:
+            return max(0, value)
+    kind = str(attributes.get("data-type") or attributes.get("datatype")
+               or attributes.get("data_type") or "").strip().lower()
+    if kind in ("int", "integer", "whole", "wholenumber"):
+        return 0
+    step = str(attributes.get("step") or "").strip()
+    if re.fullmatch(r"\d+", step):
+        return 0
+    if re.fullmatch(r"0?\.(\d+)", step):
+        return len(step.split(".", 1)[1])
+    mask = str(attributes.get("format") or attributes.get("mask") or "")
+    if re.fullmatch(r"[#9]+(\.[#9]+)?", mask):
+        return len(mask.split(".", 1)[1]) if "." in mask else 0
+    return None
 
 
 def build_structured_crf(crf: dict[str, Any]) -> dict[str, Any]:
