@@ -80,13 +80,15 @@ def reason_text(edit: Optional[dict[str, Any]]) -> Optional[str]:
 
 
 async def register_upload(username: str, filename: str, contents: bytes, pages: int,
-                          job_id: str, client_ip: Optional[str] = None) -> dict[str, str]:
+                          job_id: str, client_ip: Optional[str] = None,
+                          converted: Optional[dict[str, Any]] = None) -> dict[str, str]:
     """A browser upload becomes a document (keyed by its content) and a running extraction."""
     sha = blobstore.sha256_of(contents)
     async with db.session() as session:
         ingested = await documents.ingest(
             session, source_id=documents.UPLOAD_SOURCE, path=sha, filename=filename,
-            data=contents, username=username, pages=pages, client_ip=client_ip)
+            data=contents, username=username, pages=pages, client_ip=client_ip,
+            converted=converted)
         extraction = await documents.new_extraction(
             session, ingested.document, username=username, job_id=job_id, status="running",
             client_ip=client_ip)

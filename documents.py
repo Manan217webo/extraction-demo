@@ -56,8 +56,14 @@ async def ingest(session: AsyncSession, *, source_id: str, path: str, filename: 
                  username: str, data: Optional[bytes] = None,
                  stored: Optional[tuple[str, str, int]] = None, pages: Optional[int] = None,
                  size: Optional[int] = None, modified: Optional[str] = None,
-                 reason: Optional[str] = None, client_ip: Optional[str] = None) -> Ingested:
+                 reason: Optional[str] = None, client_ip: Optional[str] = None,
+                 converted: Optional[dict[str, Any]] = None) -> Ingested:
     """Attach stored bytes to their document, adding a version if they're new.
+
+    `converted` describes an image that was turned into the stored PDF
+    (intake.as_pdf): its name, format, size and the SHA-256 of the kept
+    original. It is written into the audit events so the PDF can always be
+    traced back to the photo it came from.
 
     Pass `data` to store it here, or `stored=(sha256, path, size)` from an earlier
     `blobstore.put` — the way to keep slow file I/O out of the transaction.
@@ -77,7 +83,9 @@ async def ingest(session: AsyncSession, *, source_id: str, path: str, filename: 
         await session.flush()
         await audit.record(session, "file.ingested", username=username, client_ip=client_ip,
                            field=filename, details={"sha256": sha, "size": length,
-                                                    "source": source_id, "path": path})
+                                                    "source": source_id, "path": path,
+                                                    **({"converted_from": converted}
+                                                       if converted else {})})
 
     document = (await session.execute(
         select(db.Document).where(db.Document.source_id == source_id,
@@ -103,7 +111,8 @@ async def ingest(session: AsyncSession, *, source_id: str, path: str, filename: 
     await audit.record(session, "document.version_added", username=username, document=document,
                        client_ip=client_ip, new_value=f"v{number}", reason=reason,
                        details={"sha256": sha, "previous_sha256": current.sha256 if current else None,
-                                "path": path, "size": size or length, "modified": modified})
+                                "path": path, "size": size or length, "modified": modified,
+                                **({"converted_from": converted} if converted else {})})
     return Ingested(document, version, True)
 
 

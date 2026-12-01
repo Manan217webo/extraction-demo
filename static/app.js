@@ -6,6 +6,7 @@ const els = {
   workspace: $("workspace"),
   setupError: $("setup-error"),
   maxMb: $("max-mb"),
+  uploadTypes: $("upload-types"),
   minKb: $("min-kb"),
   fileInput: $("file-input"),
   dropzone: $("dropzone"),
@@ -350,7 +351,25 @@ function renderModes() {
 
 /* -------------------------------------------------------------------- file */
 
+/* PDFs and images are both accepted; the server turns an image into a PDF. */
+const DEFAULT_UPLOAD_TYPES = [".pdf", ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".gif", ".webp", ".heic", ".heif"];
+
+function fileSuffix(name) {
+  const match = /\.[^.\/]+$/.exec(String(name || "").toLowerCase());
+  return match ? match[0] : "";
+}
+
+function isImageFile(file) {
+  return fileSuffix(file && file.name) !== ".pdf" && !(file && file.type === "application/pdf");
+}
+
+function isAcceptedFile(file) {
+  const types = state.uploadTypes || DEFAULT_UPLOAD_TYPES;
+  return types.includes(fileSuffix(file.name)) || file.type === "application/pdf";
+}
+
 async function countPdfPages(file) {
+  if (isImageFile(file)) return null; // counted by the server once converted
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
     const text = new TextDecoder("latin1").decode(bytes);
@@ -375,18 +394,18 @@ async function setFile(file) {
     updateRunBar();
     return;
   }
-  if (!file.name.toLowerCase().endsWith(".pdf") && file.type !== "application/pdf") {
-    showError("That file isn't a PDF. Please choose a PDF document.");
+  if (!isAcceptedFile(file)) {
+    showError(`That file type can't be read. Please choose a ${state.uploadLabel || "PDF or image"} file.`);
     return;
   }
   const maxBytes = (state.maxFileMb || 200) * 1024 * 1024;
   const minBytes = (state.minFileKb || 10) * 1024;
   if (file.size > maxBytes) {
-    showError(`That file is ${formatBytes(file.size)}. PDFs must be ${state.maxFileMb || 200} MB or smaller.`);
+    showError(`That file is ${formatBytes(file.size)}. Files must be ${state.maxFileMb || 200} MB or smaller.`);
     return;
   }
   if (file.size < minBytes) {
-    showError(`That file is only ${formatBytes(file.size)}. PDFs must be at least ${state.minFileKb || 10} KB — check it isn't blank or cut short.`);
+    showError(`That file is only ${formatBytes(file.size)}. Files must be at least ${state.minFileKb || 10} KB — check it isn't blank or cut short.`);
     return;
   }
 
@@ -506,6 +525,16 @@ async function runExtraction() {
     }
     state.docId = job.document_id != null ? String(job.document_id) : null;
     state.extractionId = job.extraction_id != null ? job.extraction_id : null;
+    if (state.docId && isImageFile(state.file)) {
+      // The page viewer shows PDFs: use the PDF the server made from the image.
+      try {
+        const response = await fetch(`/api/docs/${encodeURIComponent(state.docId)}/file`,
+          { credentials: "same-origin" });
+        if (response.ok) state.fileBytes = await response.arrayBuffer();
+      } catch (error) {
+        console.warn("converted page could not be fetched", error);
+      }
+    }
     setStage("queue");
     if (!state.pages && job.page_count) {
       state.pages = job.page_count;
@@ -3439,7 +3468,7 @@ function saveBlob(blob, filename) {
 }
 
 function stem(name) {
-  return (name || "document").replace(/\.pdf$/i, "");
+  return (name || "document").replace(/\.(pdf|jpe?g|png|tiff?|bmp|gif|webp|heic|heif)$/i, "");
 }
 
 async function download(kind) {
@@ -3650,6 +3679,12 @@ async function loadAppSession() {
   state.mappingReady = Boolean((session.mapping || {}).ready);
   state.cronos = (session.mapping || {}).cronos || null;
   state.maxFileMb = session.max_file_mb || 200;
+  if (Array.isArray(session.upload_types) && session.upload_types.length) {
+    state.uploadTypes = session.upload_types;
+    if (els.fileInput) els.fileInput.accept = ["application/pdf", "image/*", ...session.upload_types].join(",");
+  }
+  state.uploadLabel = session.upload_label || null;
+  if (els.uploadTypes && state.uploadLabel) els.uploadTypes.textContent = state.uploadLabel;
   state.minFileKb = session.min_file_kb || 10;
   els.maxMb.textContent = String(state.maxFileMb);
   if (els.minKb) els.minKb.textContent = String(state.minFileKb);

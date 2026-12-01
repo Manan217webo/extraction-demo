@@ -187,12 +187,12 @@
                 <span class="step-num">1</span>
                 <div>
                   <h2>Add your document</h2>
-                  <p>PDF files from <span id="min-kb">10</span> KB up to <span id="max-mb">200</span> MB. Your file stays on this server.</p>
+                  <p><span id="upload-types">PDF or image</span> files from <span id="min-kb">10</span> KB up to <span id="max-mb">200</span> MB. Your file stays on this server.</p>
                 </div>
               </div>
 
               <label id="dropzone" class="dropzone" for="file-input">
-                <input id="file-input" type="file" accept="application/pdf,.pdf" hidden />
+                <input id="file-input" type="file" accept="application/pdf,.pdf,image/*,.jpg,.jpeg,.png,.tif,.tiff,.bmp,.gif,.webp,.heic,.heif" hidden />
                 <span class="drop-icon" aria-hidden="true">
                   <svg viewBox="0 0 24 24" width="26" height="26" fill="none">
                     <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
@@ -201,7 +201,7 @@
                   </svg>
                 </span>
                 <span class="drop-copy">
-                  <strong>Drop a PDF here, or browse</strong>
+                  <strong>Drop a PDF or image here, or browse</strong>
                   <span>Scanned pages, forms and tables are all supported</span>
                 </span>
               </label>

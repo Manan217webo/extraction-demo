@@ -29,6 +29,7 @@ import cronos_auth
 import db
 import documents
 import esource
+import intake
 import locks
 import sources
 
@@ -242,7 +243,11 @@ async def browse(source_id: str, request: Request, path: str = "") -> dict[str, 
                 elif status == "failed":
                     item["status"] = "failed"
                 elif version is not None and entry.size is not None and \
+                        not intake.is_image_name(entry.name) and \
                         _size_of(version) not in (None, entry.size):
+                    # (An image is stored as the PDF made from it, so its size
+                    # never matches; a changed image is caught by its hash when
+                    # it is selected for a scan.)
                     item["status"] = "changed"
                 else:
                     item["status"] = "processed"
@@ -297,7 +302,7 @@ async def preview(body: PreviewRequest, request: Request) -> dict[str, Any]:
     async def digest(entry: sources.Entry) -> tuple[sources.Entry, Optional[str], Optional[str]]:
         async with sem:
             try:
-                data = await conn.read(entry.path)
+                data, _converted, _original = await sources.read_pdf(conn, entry.path)
                 return entry, blobstore.sha256_of(data), None
             except sources.SourceError as exc:
                 return entry, None, str(exc)
@@ -358,15 +363,20 @@ async def create_batch(body: BatchRequest, request: Request) -> dict[str, Any]:
     # Read and store every file first, outside any transaction: a slow share
     # must not hold the database (or the audit chain) while it answers.
     stored: list[tuple[str, tuple[str, str, int]]] = []
+    conversions: dict[str, dict[str, Any]] = {}
     for item in body.files:
         try:
             rel = sources.clean_rel(item.path)
-            data = await conn.read(rel)
+            data, converted, original = await sources.read_pdf(conn, rel)
         except sources.SourceError as exc:
             raise _source_error(exc) from exc
+        if converted is not None:
+            # The image as it sat on the share is kept beside the PDF made from it.
+            converted["original_sha256"], _ = await blobstore.put(original)
+            conversions[rel] = converted
         sha, path = await blobstore.put(data)
         stored.append((rel, (sha, path, len(data))))
-        del data
+        del data, original
     reprocess = {sources.clean_rel(f.path): f.reprocess for f in body.files}
 
     async with db.session() as session:
@@ -404,7 +414,8 @@ async def create_batch(body: BatchRequest, request: Request) -> dict[str, Any]:
             ingested = await documents.ingest(
                 session, source_id=conn.id, path=rel, filename=rel.rsplit("/", 1)[-1],
                 stored=blob, username=user.username, client_ip=ip,
-                reason=reason if status in ("changed", "processed") else None)
+                reason=reason if status in ("changed", "processed") else None,
+                converted=conversions.get(rel))
             await documents.new_extraction(session, ingested.document, username=user.username,
                                            batch_id=batch.id, client_ip=ip,
                                            reason=reason if status != "new" else None)
@@ -705,7 +716,9 @@ async def doc_file(document_id: str, request: Request, version: Optional[int] = 
         raise HTTPException(500, "The stored original failed its integrity check.") from exc
     except FileNotFoundError as exc:
         raise HTTPException(404, "The stored original is missing.") from exc
-    safe = "".join(c if c.isalnum() or c in "._- " else "_" for c in document.filename)
+    # Always a PDF, even when the document arrived as a photo.
+    safe = "".join(c if c.isalnum() or c in "._- " else "_"
+                   for c in intake.pdf_name(document.filename))
     return Response(data, media_type="application/pdf",
                     headers={"Content-Disposition": f'inline; filename="{safe}"',
                              "X-Content-SHA256": row.sha256,

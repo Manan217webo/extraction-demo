@@ -51,8 +51,11 @@ packaging==26.3
 pillow==12.3.0
     # via
     #   extraction-demo
+    #   pillow-heif
     #   pytesseract
     #   reportlab
+pillow-heif==1.8.1
+    # via extraction-demo
 pydantic==2.13.4
     # via
     #   fastapi

@@ -22,6 +22,7 @@ dependencies = [
     "sqlalchemy[asyncio]>=2.0",
     "aiosqlite>=0.22.1",
     "asyncpg>=0.32.0",
+    "pillow-heif>=0.18",
 ]
 
 [tool.uv]

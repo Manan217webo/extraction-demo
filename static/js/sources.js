@@ -413,7 +413,7 @@
       WH.clear(listEl);
       if (!listing) return;
       if (!listing.entries.length) {
-        listEl.appendChild(ui.emptyState({ icon: "folder-open", title: "This folder is empty", body: "Add PDFs or folders on the computer at the path above, then refresh. They show up here to scan.", compact: true }));
+        listEl.appendChild(ui.emptyState({ icon: "folder-open", title: "This folder is empty", body: "Add PDFs, scanned images or folders on the computer at the path above, then refresh. They show up here to scan.", compact: true }));
         renderActionBar();
         return;
       }
@@ -723,7 +723,7 @@
         const preview = await WH.api("/api/batches/preview", { body: { source_id: sourceId, paths: [...selection] } });
         const files = preview.files || [];
         if (!files.length) {
-          ui.toast({ message: "No PDFs found in that selection", detail: "Folders are searched recursively; only PDF files are read.", kind: "warn" });
+          ui.toast({ message: "No documents found in that selection", detail: "Folders are searched recursively; PDFs and scanned images (JPG, PNG, TIFF…) are read.", kind: "warn" });
           return;
         }
         const needsDecision = files.some((f) => f.status !== "new");
@@ -853,7 +853,7 @@
         section("Changed on the server", "The file is different from the one scanned before. Scanning again is suggested.", groups.changed),
         section("Already scanned", "Same file as the last scan. Keeping it is suggested, and that choice is recorded in the audit trail.", groups.processed),
         section("Being read right now", null, groups.processing, "processing"),
-        section("Can't be read", "These files are damaged or not real PDFs.", groups.unreadable, "unreadable"),
+        section("Can't be read", "These files are damaged, or aren't the PDF or image their name says.", groups.unreadable, "unreadable"),
         reasonWrap);
 
       const layer = ui.modal({

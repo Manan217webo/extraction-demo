@@ -34,6 +34,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Optional, Protocol
 
+import intake
+
 # Upload limits, shared by the browser upload and the file-server sources.
 # A scanned source page is never smaller than MIN_UPLOAD_KB; anything that small
 # is a blank, truncated or placeholder file, so it is turned away before a read.
@@ -173,7 +175,7 @@ class LocalConnector:
                         continue  # a symlink pointing outside the source
                     if item.is_dir():
                         out.append(self._entry(root, path, item.stat()))
-                    elif item.is_file() and item.name.lower().endswith(".pdf"):
+                    elif item.is_file() and intake.is_supported(item.name):
                         out.append(self._entry(root, path, item.stat()))
                 except OSError:
                     continue
@@ -187,14 +189,14 @@ class LocalConnector:
         target = self._resolve(rel)
         root = self.root.resolve()
         if target.is_file():
-            if not target.name.lower().endswith(".pdf"):
-                raise SourceError(f"“{target.name}” isn't a PDF.")
+            if not intake.is_supported(target.name):
+                raise SourceError(f"“{target.name}” isn't a PDF or a supported image.")
             return [self._entry(root, target, target.stat())]
         found: list[Entry] = []
         for dirpath, dirnames, filenames in os.walk(target, followlinks=False):
             dirnames[:] = sorted(d for d in dirnames if not _hidden(d))
             for name in sorted(filenames):
-                if _hidden(name) or not name.lower().endswith(".pdf"):
+                if _hidden(name) or not intake.is_supported(name):
                     continue
                 path = Path(dirpath) / name
                 try:
@@ -212,13 +214,14 @@ class LocalConnector:
 
     def _read(self, rel: str) -> bytes:
         target = self._resolve(rel)
-        if not target.is_file() or not target.name.lower().endswith(".pdf"):
+        if not target.is_file() or not intake.is_supported(target.name):
             raise SourceError("That file no longer exists.", 404)
         problem = size_problem(target.name, target.stat().st_size)
         if problem:
             raise SourceError(problem)
         data = target.read_bytes()
-        if not data.startswith(b"%PDF-"):
+        # Images are checked when they are converted (read_pdf); a PDF here.
+        if not intake.is_image_name(target.name) and not intake.looks_like_pdf(data):
             raise SourceError(f"“{target.name}” isn't a readable PDF.")
         return data
 
@@ -294,3 +297,17 @@ def get(source_id: str) -> Connector:
 def summary(conn: Connector) -> dict[str, Any]:
     return {"id": conn.id, "name": conn.name, "kind": conn.kind, "location": conn.describe(),
             "study": getattr(conn, "study", None), "site": getattr(conn, "site", None)}
+
+
+async def read_pdf(conn: "Connector", rel: str) -> tuple[bytes, Optional[dict[str, Any]], bytes]:
+    """(PDF bytes, conversion info or None, original bytes) for a file on a source.
+
+    Images are converted here, the one place source files are read, so the
+    duplicate check before a scan and the scan itself hash the same PDF."""
+    data = await conn.read(rel)
+    name = PurePosixPath(rel).name
+    try:
+        pdf, converted = await asyncio.to_thread(intake.as_pdf, name, data)
+    except intake.IntakeError as exc:
+        raise SourceError(str(exc)) from exc
+    return pdf, converted, data

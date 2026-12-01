@@ -50,6 +50,7 @@ import cronos
 import cronos_auth
 import edc
 import fields
+import intake
 import local_fields
 import mapping
 import render
@@ -775,6 +776,9 @@ async def session() -> dict[str, Any]:
                      "audit_delivery": "live" if edc_audit.endpoint() else "held"},
         "max_file_mb": sources.MAX_FILE_BYTES // (1024 * 1024),
         "min_file_kb": sources.MIN_FILE_BYTES // 1024,
+        # What the upload accepts: PDFs and the image types intake converts.
+        "upload_types": sorted(intake.SUPPORTED_SUFFIXES),
+        "upload_label": intake.FORMATS_LABEL,
         "mapping": {
             "ready": fields.configured(),
             "model": fields.model_name() if fields.configured() else None,
@@ -803,8 +807,9 @@ async def create_extraction(
     tier = TIER_FOR_MODE[mode]
 
     filename = file.filename or "document.pdf"
-    if Path(filename).suffix.lower() != ".pdf":
-        raise HTTPException(status_code=400, detail="Please upload a PDF file.")
+    if not intake.is_supported(filename):
+        raise HTTPException(status_code=400,
+                            detail=f"Please upload a {intake.FORMATS_LABEL} file.")
 
     contents = await file.read()
     if not contents:
@@ -812,17 +817,28 @@ async def create_extraction(
     if len(contents) > sources.MAX_FILE_BYTES:
         raise HTTPException(
             status_code=413,
-            detail=f"PDFs must be {sources.MAX_FILE_BYTES // (1024 * 1024)} MB or smaller.",
+            detail=f"Files must be {sources.MAX_FILE_BYTES // (1024 * 1024)} MB or smaller.",
         )
     if len(contents) < sources.MIN_FILE_BYTES:
         raise HTTPException(
             status_code=400,
-            detail=f"PDFs must be at least {sources.MIN_FILE_BYTES // 1024} KB. This one is "
+            detail=f"Files must be at least {sources.MIN_FILE_BYTES // 1024} KB. This one is "
                    f"{max(1, len(contents) // 1024)} KB — check it isn't blank or cut short.",
         )
 
+    # An image becomes a PDF here; everything after this point reads PDFs.
+    try:
+        pdf, converted = await asyncio.to_thread(intake.as_pdf, filename, contents)
+    except intake.IntakeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if converted is not None:
+        # The photo as received is kept too, and named in the audit trail.
+        converted["original_sha256"], _ = await blobstore.put(contents)
+    contents = pdf
+
     if _vision():
-        return await _create_vision_job(username, filename, contents, request)
+        return await _create_vision_job(username, filename, contents, request,
+                                        converted=converted)
 
     client = get_client()
     try:
@@ -856,7 +872,8 @@ async def create_extraction(
 
 
 async def _create_vision_job(username: str, filename: str, contents: bytes,
-                             request: Optional[Request] = None) -> dict[str, Any]:
+                             request: Optional[Request] = None,
+                             converted: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     """Render the pages now. There is nothing to wait for after this."""
     if not fields.configured():
         raise HTTPException(
@@ -874,7 +891,7 @@ async def _create_vision_job(username: str, filename: str, contents: bytes,
             "split it into smaller files and upload those."))
     job_id = uuid.uuid4().hex
     ids = await esource.register_upload(username, filename, contents, count, job_id,
-                                        client_ip=_client_ip(request))
+                                        client_ip=_client_ip(request), converted=converted)
 
     # Which visits does the file hold? Read from the page headers: free for a typed
     # PDF, one small call per dozen pages for a scan.
