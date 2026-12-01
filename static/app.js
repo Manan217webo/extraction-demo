@@ -3,24 +3,6 @@
 const $ = (id) => document.getElementById(id);
 
 const els = {
-  workspace: $("workspace"),
-  setupError: $("setup-error"),
-  maxMb: $("max-mb"),
-  uploadTypes: $("upload-types"),
-  minKb: $("min-kb"),
-  fileInput: $("file-input"),
-  dropzone: $("dropzone"),
-  fileCard: $("file-card"),
-  fileName: $("file-name"),
-  fileDetail: $("file-detail"),
-  clearFile: $("clear-file"),
-  runFile: $("run-file"),
-  runMode: $("run-mode"),
-  runCost: $("run-cost"),
-  runBtn: $("run-btn"),
-  errorCard: $("error-card"),
-  errorCopy: $("error-copy"),
-  errorRetry: $("error-retry"),
 
   creditsChip: $("credits-chip"),
   creditArc: $("credit-arc"),
@@ -43,12 +25,6 @@ const els = {
   recentMenu: $("recent-menu"),
   tabBanner: $("tab-banner"),
 
-  processing: $("processing"),
-  processingTitle: $("processing-title"),
-  processingFile: $("processing-file"),
-  processingFoot: $("processing-foot"),
-  elapsed: $("elapsed"),
-  stages: $("stages"),
 
   viewer: $("viewer"),
   viewerBack: $("viewer-back"),
@@ -109,12 +85,9 @@ const els = {
 const state = {
   modes: [],
   modeId: "maximum",
-  file: null,
   pages: null,
   result: null,
   objectUrl: null,
-  pollTimer: null,
-  tickTimer: null,
   startedAt: 0,
   zoom: 1,
   matches: [],
@@ -159,7 +132,6 @@ const state = {
   archived: null,        // {at, by, reason} when the record is archived
 };
 
-const STAGE_ORDER = ["upload", "queue", "read", "finish", "fields"];
 const RING = 97.4; // circumference of the credit ring
 
 marked.setOptions({ gfm: true, breaks: true });
@@ -167,23 +139,6 @@ marked.setOptions({ gfm: true, breaks: true });
 /* ----------------------------------------------------------------- helpers */
 
 const fmt = (n) => Number(n || 0).toLocaleString("en-US");
-
-function formatBytes(bytes) {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function activeMode() {
-  return (
-    state.modes.find((m) => m.id === "maximum") || {
-      id: "maximum",
-      name: "Maximum Accuracy",
-      credits_per_page: 45,
-      speed: "Several minutes",
-    }
-  );
-}
 
 let onUnauthorized = null;
 
@@ -342,298 +297,7 @@ async function refreshCredits(force) {
   }
 }
 
-/* ------------------------------------------------------------------- modes */
-
-function renderModes() {
-  // Mode picker removed — every extraction uses Maximum Accuracy.
-  state.modeId = "maximum";
-}
-
 /* -------------------------------------------------------------------- file */
-
-/* PDFs and images are both accepted; the server turns an image into a PDF. */
-const DEFAULT_UPLOAD_TYPES = [".pdf", ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".gif", ".webp", ".heic", ".heif"];
-
-function fileSuffix(name) {
-  const match = /\.[^.\/]+$/.exec(String(name || "").toLowerCase());
-  return match ? match[0] : "";
-}
-
-function isImageFile(file) {
-  return fileSuffix(file && file.name) !== ".pdf" && !(file && file.type === "application/pdf");
-}
-
-function isAcceptedFile(file) {
-  const types = state.uploadTypes || DEFAULT_UPLOAD_TYPES;
-  return types.includes(fileSuffix(file.name)) || file.type === "application/pdf";
-}
-
-async function countPdfPages(file) {
-  if (isImageFile(file)) return null; // counted by the server once converted
-  try {
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    const text = new TextDecoder("latin1").decode(bytes);
-    const counts = [...text.matchAll(/\/Type\s*\/Pages\b[\s\S]{0,400}?\/Count\s+(\d+)/g)].map((m) =>
-      parseInt(m[1], 10)
-    );
-    if (counts.length) return Math.max(...counts);
-    const found = text.match(/\/Type\s*\/Page(?![s/\w])/g);
-    return found ? found.length : null;
-  } catch {
-    return null;
-  }
-}
-
-async function setFile(file) {
-  hideError();
-  if (!file) {
-    state.file = null;
-    state.pages = null;
-    els.fileCard.classList.add("hidden");
-    els.dropzone.classList.remove("hidden");
-    updateRunBar();
-    return;
-  }
-  if (!isAcceptedFile(file)) {
-    showError(`That file type can't be read. Please choose a ${state.uploadLabel || "PDF or image"} file.`);
-    return;
-  }
-  const maxBytes = (state.maxFileMb || 200) * 1024 * 1024;
-  const minBytes = (state.minFileKb || 10) * 1024;
-  if (file.size > maxBytes) {
-    showError(`That file is ${formatBytes(file.size)}. Files must be ${state.maxFileMb || 200} MB or smaller.`);
-    return;
-  }
-  if (file.size < minBytes) {
-    showError(`That file is only ${formatBytes(file.size)}. Files must be at least ${state.minFileKb || 10} KB — check it isn't blank or cut short.`);
-    return;
-  }
-
-  state.file = file;
-  state.pages = null;
-  els.fileName.textContent = file.name;
-  els.fileDetail.textContent = `${formatBytes(file.size)} · checking pages…`;
-  els.fileCard.classList.remove("hidden");
-  els.dropzone.classList.add("hidden");
-  updateRunBar();
-
-  state.pages = await countPdfPages(file);
-  els.fileDetail.textContent = state.pages
-    ? `${formatBytes(file.size)} · ${state.pages} page${state.pages === 1 ? "" : "s"}`
-    : formatBytes(file.size);
-  updateRunBar();
-}
-
-function updateRunBar() {
-  const mode = activeMode();
-  els.runFile.textContent = state.file ? state.file.name : "No file selected";
-  els.runMode.textContent = "Maximum Accuracy";
-
-  const reader = state.reader || {};
-  if (reader.kind === "vision") {
-    // No parsing credits: each page image is read by the field model.
-    els.runMode.textContent = reader.second_read && reader.second_read !== reader.model
-      ? `Page images · ${reader.model} + ${reader.second_read}`
-      : `Page images · ${reader.model}${reader.second_read ? " (read twice)" : ""}`;
-    els.runCost.textContent = "No parsing credits";
-  } else if (state.pages) {
-    els.runCost.textContent = `about ${fmt(state.pages * mode.credits_per_page)} credits`;
-  } else {
-    els.runCost.textContent = `${mode.credits_per_page} credits per page`;
-  }
-  els.runBtn.disabled = !state.file || !state.ready;
-}
-
-function showError(message) {
-  els.errorCopy.textContent = message;
-  els.errorCard.classList.remove("hidden");
-  els.errorCard.scrollIntoView({ behavior: "smooth", block: "center" });
-}
-
-function hideError() {
-  els.errorCard.classList.add("hidden");
-}
-
-/* -------------------------------------------------------------- processing */
-
-function setStage(name) {
-  const target = STAGE_ORDER.indexOf(name);
-  [...els.stages.children].forEach((li, index) => {
-    li.classList.toggle("done", index < target);
-    li.classList.toggle("active", index === target);
-  });
-}
-
-function startProcessing() {
-  const mode = activeMode();
-  els.processing.classList.remove("hidden");
-  els.processingFile.textContent = state.file ? state.file.name : "";
-  els.processing.classList.remove("is-done");
-  els.processingTitle.textContent = "Reading your document";
-  els.processingFoot.textContent = mode
-    ? `${mode.name} usually takes ${mode.speed.toLowerCase()}. You can leave this open.`
-    : "";
-  setStage("upload");
-
-  state.startedAt = Date.now();
-  els.elapsed.textContent = "0:00";
-  clearInterval(state.tickTimer);
-  state.tickTimer = setInterval(() => {
-    const seconds = Math.floor((Date.now() - state.startedAt) / 1000);
-    els.elapsed.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-  }, 500);
-}
-
-function stopProcessing() {
-  clearInterval(state.tickTimer);
-  clearInterval(state.pollTimer);
-  state.tickTimer = null;
-  state.pollTimer = null;
-  els.processing.classList.add("hidden");
-}
-
-/* ----------------------------------------------------------------- extract */
-
-async function runExtraction() {
-  if (!state.file) return;
-  hideError();
-  els.runBtn.disabled = true;
-  // The old review goes first. Until the new parse finishes and saves, a
-  // refresh would otherwise bring the previous document's values back.
-  resetMapping();
-  resetReviewIdentity();
-  state.fileBytes = null;
-  state.savedName = null;
-  state.bytesDropped = false;
-  clearCurrentPointer();
-  startProcessing();
-
-  const body = new FormData();
-  body.append("file", state.file);
-  body.append("mode", state.modeId);
-
-  try {
-    const job = await api("/api/documents", { method: "POST", body });
-    if (job.status === "SPLIT" && job.split && job.split.document_id) {
-      // The file holds several visits: they are chosen and read on the split
-      // screen, each becoming a review of its own.
-      stopProcessing();
-      els.runBtn.disabled = false;
-      toast(job.split.message || "This file holds several visits.", "info");
-      location.hash = `#/split/${encodeURIComponent(job.split.document_id)}`;
-      return;
-    }
-    state.docId = job.document_id != null ? String(job.document_id) : null;
-    state.extractionId = job.extraction_id != null ? job.extraction_id : null;
-    if (state.docId && isImageFile(state.file)) {
-      // The page viewer shows PDFs: use the PDF the server made from the image.
-      try {
-        const response = await fetch(`/api/docs/${encodeURIComponent(state.docId)}/file`,
-          { credentials: "same-origin" });
-        if (response.ok) state.fileBytes = await response.arrayBuffer();
-      } catch (error) {
-        console.warn("converted page could not be fetched", error);
-      }
-    }
-    setStage("queue");
-    if (!state.pages && job.page_count) {
-      state.pages = job.page_count;
-    }
-
-    const deadline = Date.now() + 10 * 60 * 1000;
-    if (await pollOnce(job.job_id)) return;
-
-    // A slow response must not stack another request on top of it: without this
-    // guard a document that takes a few seconds per poll piles up requests until
-    // nothing finishes.
-    let polling = false;
-    state.pollTimer = setInterval(async () => {
-      if (polling) return;
-      polling = true;
-      try {
-        if (Date.now() > deadline) throw new Error("This is taking longer than expected. Please try again.");
-        await pollOnce(job.job_id);
-      } catch (err) {
-        stopProcessing();
-        showError(err.message);
-        els.runBtn.disabled = false;
-      } finally {
-        polling = false;
-      }
-    }, 2000);
-  } catch (err) {
-    stopProcessing();
-    showError(err.message);
-    els.runBtn.disabled = false;
-  }
-}
-
-async function pollOnce(jobId) {
-  const data = await api(`/api/documents/${encodeURIComponent(jobId)}`);
-  const status = (data.status || "").toUpperCase();
-
-  if (status === "RUNNING") setStage("read");
-  if (status === "COMPLETED") {
-    setStage("finish");
-    await new Promise((resolve) => setTimeout(resolve, 320));
-
-    // Reading the header is part of getting the document ready, not a separate
-    // thing to click, so it happens under the same spinner.
-    let header = null;
-    let headerError = null;
-    if (state.mappingReady) {
-      setStage("fields");
-      try {
-        header = await api(`/api/documents/${encodeURIComponent(jobId)}/header`, {
-          method: "POST",
-        });
-      } catch (err) {
-        headerError = err.message;
-      }
-    }
-
-    [...els.stages.children].forEach((li) => {
-      li.classList.add("done");
-      li.classList.remove("active");
-    });
-    // A beat of "done" before the viewer takes over. Cutting straight from a
-    // spinner to a form read as the spinner giving up, not finishing.
-    els.processing.classList.add("is-done");
-    els.processingTitle.textContent = header ? "Document read" : "Document read — header not matched";
-    els.processingFoot.textContent = "";
-    await new Promise((resolve) => setTimeout(resolve, 900));
-    stopProcessing();
-
-    // Confirm header is the only landing. The raw markdown dump is not a step.
-    showResult(data, "header");
-    enableStep("header");
-    if (header) {
-      state.header = header;
-      renderHeader(header);
-      enableStep("form");
-      saveSessionNow();
-    } else if (headerError) {
-      els.headerConfirm.disabled = true;
-      inlineNotice(els.headerGroups, headerError, "warn", {
-        label: "Try matching the header again",
-        onClick: loadHeader,
-      });
-    }
-    refreshCredits(true);
-    els.runBtn.disabled = false;
-    // Inside the app shell the review gets an address of its own, so a reload
-    // or a shared link comes back to it. Review.open() sees the same document
-    // already showing and leaves it alone.
-    if (state.docId && window.WH && window.WH.router) {
-      location.hash = `#/review/${encodeURIComponent(state.docId)}`;
-    }
-    return true;
-  }
-  if (status === "FAILED" || status === "CANCELLED") {
-    throw new Error(data.error || "We couldn't read this document. Please try a different file.");
-  }
-  return false;
-}
 
 /* ------------------------------------------------------------------ viewer */
 
@@ -772,8 +436,6 @@ function closeViewer(reason) {
   state.savedName = null;
   clearCurrentPointer();
   wireTabLease(null);
-  els.fileInput.value = "";
-  setFile(null);
   renderRecentMenu().catch(() => {});
   window.scrollTo({ top: 0, behavior: "smooth" });
   window.dispatchEvent(new CustomEvent("wh:review-closed", { detail: reason ? { reason } : null }));
@@ -1441,7 +1103,7 @@ async function writeSession() {
     unsaveable: state.unsaveable || [],
     edcSaved: Boolean(state.edcSaved),
     step: state.step,
-    filename: state.file ? state.file.name : state.savedName || null,
+    filename: state.savedName || null,
     bytes: state.fileBytes || null,
     // The server side of the review. The mirror is what "Offline — saved on
     // this device" means: a draft that could not be sent survives a reload.
@@ -1588,7 +1250,7 @@ function showOriginal() {
     state.pdf.destroy();
     state.pdf = null;
   }
-  if (!state.file && !state.fileBytes) {
+  if (!state.fileBytes) {
     els.originalEmpty.textContent = state.bytesDropped
       ? "The original file wasn't kept when this review was saved — the browser " +
         "ran out of storage for it. Upload the document again to see it here."
@@ -1601,9 +1263,8 @@ function showOriginal() {
   // Held on to after the first read: a restored session has the bytes but no
   // File behind them. Keep the promise on the viewer so Save to EDC can wait
   // for the pages before cutting crops, instead of posting an empty images list.
-  state.pdf.loaded = (state.fileBytes
-    ? Promise.resolve(state.fileBytes)
-    : state.file.arrayBuffer().then((bytes) => (state.fileBytes = bytes)))
+  // The stored file from the server: always a PDF, even for a scanned image.
+  state.pdf.loaded = Promise.resolve(state.fileBytes)
     .then((bytes) => state.pdf.load(bytes))
     .then(() => {
       // Located boxes only — never parser rectangles. Re-apply after pages
@@ -3508,32 +3169,6 @@ async function download(kind) {
 
 /* ------------------------------------------------------------------- wiring */
 
-els.dropzone.addEventListener("dragover", (event) => {
-  event.preventDefault();
-  els.dropzone.classList.add("drag");
-});
-els.dropzone.addEventListener("dragleave", () => els.dropzone.classList.remove("drag"));
-els.dropzone.addEventListener("drop", (event) => {
-  event.preventDefault();
-  els.dropzone.classList.remove("drag");
-  const file = event.dataTransfer.files[0];
-  if (file) setFile(file);
-});
-els.fileInput.addEventListener("change", () => {
-  if (els.fileInput.files[0]) setFile(els.fileInput.files[0]);
-});
-els.clearFile.addEventListener("click", () => {
-  els.fileInput.value = "";
-  setFile(null);
-  els.fileInput.click();
-});
-
-els.runBtn.addEventListener("click", runExtraction);
-els.errorRetry.addEventListener("click", () => {
-  hideError();
-  runExtraction();
-});
-
 els.viewerBack.addEventListener("click", () => closeViewer("home"));
 els.layoutToggle.addEventListener("click", (event) => {
   const btn = event.target.closest("button[data-layout]");
@@ -3678,16 +3313,6 @@ async function loadAppSession() {
   state.reader = session.reader || null;
   state.mappingReady = Boolean((session.mapping || {}).ready);
   state.cronos = (session.mapping || {}).cronos || null;
-  state.maxFileMb = session.max_file_mb || 200;
-  if (Array.isArray(session.upload_types) && session.upload_types.length) {
-    state.uploadTypes = session.upload_types;
-    if (els.fileInput) els.fileInput.accept = ["application/pdf", "image/*", ...session.upload_types].join(",");
-  }
-  state.uploadLabel = session.upload_label || null;
-  if (els.uploadTypes && state.uploadLabel) els.uploadTypes.textContent = state.uploadLabel;
-  state.minFileKb = session.min_file_kb || 10;
-  els.maxMb.textContent = String(state.maxFileMb);
-  if (els.minKb) els.minKb.textContent = String(state.minFileKb);
   if (!state.mappingReady) {
     els.stepper.querySelectorAll('button[data-step="header"], button[data-step="form"]')
       .forEach((button) => {
@@ -3695,14 +3320,7 @@ async function loadAppSession() {
           "CRF mapping isn't configured yet. Please contact your administrator.";
       });
   }
-  renderModes();
-  updateRunBar();
   renderCredits(session.credits);
-  if (!state.ready) {
-    els.setupError.textContent =
-      "The extraction service isn't configured yet. Please contact your administrator before running a document.";
-    els.setupError.classList.remove("hidden");
-  }
   return session;
 }
 
@@ -3939,11 +3557,9 @@ async function openReviewInner(id) {
     state.pdf.destroy();
     state.pdf = null;
   }
-  stopProcessing();
   resetMapping();
   resetReviewIdentity();
   state.result = null;
-  state.file = null;
   state.fileBytes = null;
   state.bytesDropped = false;
   wireTabLease(null);
@@ -4060,22 +3676,8 @@ function applyReviewSnapshot(id, snap, bytes) {
   saveSessionNow();
 }
 
-function newUpload() {
-  if (state.result || !els.viewer.classList.contains("hidden")) {
-    closeViewer();
-  } else {
-    resetMapping();
-    resetReviewIdentity();
-  }
-  hideError();
-  els.fileInput.value = "";
-  setFile(null);
-  updateRunBar();
-}
-
 window.Review = {
   open: openReview,
-  newUpload,
   hasUnsavedChanges: () => {
     const layer = edc();
     return Boolean(layer && layer.hasUnsavedChanges && layer.hasUnsavedChanges());

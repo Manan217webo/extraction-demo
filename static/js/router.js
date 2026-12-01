@@ -312,27 +312,13 @@
 
   /* ------------------------------------------------------- review routes
 
-     The review screen itself lives in app.js (#workspace, #processing,
-     #viewer inside #review-root). These routes only show it and ask it to
+     The review screen itself lives in app.js (#viewer inside #review-root). These routes only show it and ask it to
      open the right thing via window.Review. */
   let lastOpenedDoc = null;
 
   function reviewApi() {
     return window.Review && typeof window.Review.open === "function" ? window.Review : null;
   }
-
-  WH.router.add("/upload", {
-    name: "upload",
-    nav: "sources",
-    kind: "review",
-    title: "Upload a PDF",
-    enter() {
-      lastOpenedDoc = null;
-      const review = reviewApi();
-      if (review && typeof review.newUpload === "function") return review.newUpload();
-      return undefined;
-    },
-  });
 
   WH.router.add("/review/:docId", {
     name: "review",
@@ -377,27 +363,23 @@
     },
   });
 
-  /* The review's back button asks to land on the dashboard. Other closes
-     (opening a fresh upload) only keep the address in step. */
+  /* Closing the review always lands on the dashboard: there is no upload
+     screen behind it any more. Documents arrive through Sources. */
   window.addEventListener("wh:review-closed", (event) => {
     if (!WH.me || !current) return;
     if (current.def.kind !== "review") return;
     lastOpenedDoc = null;
-    if (event.detail && event.detail.reason === "home") {
-      const next = href("/");
-      skipGuardFor = next;
-      if (location.hash === next || location.hash === "" || location.hash === "#") resolve();
-      else location.replace(next);
-      return;
-    }
-    if (current.def.name === "review") silentReplace("/upload");
+    const next = href("/");
+    skipGuardFor = next;
+    if (location.hash === next || location.hash === "" || location.hash === "#") resolve();
+    else location.replace(next);
   });
   /* Optional hook: the review screen announces the server document it has
-     open (e.g. after an upload finishes). */
+     open, so the address follows it. */
   window.addEventListener("wh:review-opened", (event) => {
     const id = event.detail && (event.detail.document_id || event.detail.docId);
     if (!id || !current || current.def.kind !== "review") return;
-    if (current.def.name === "upload" || current.ctx.params.docId !== String(id)) {
+    if (current.ctx.params.docId !== String(id)) {
       lastOpenedDoc = String(id);
       silentReplace(`/review/${encodeURIComponent(id)}`);
     }

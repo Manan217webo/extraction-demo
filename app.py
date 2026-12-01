@@ -776,9 +776,6 @@ async def session() -> dict[str, Any]:
                      "audit_delivery": "live" if edc_audit.endpoint() else "held"},
         "max_file_mb": sources.MAX_FILE_BYTES // (1024 * 1024),
         "min_file_kb": sources.MIN_FILE_BYTES // 1024,
-        # What the upload accepts: PDFs and the image types intake converts.
-        "upload_types": sorted(intake.SUPPORTED_SUFFIXES),
-        "upload_label": intake.FORMATS_LABEL,
         "mapping": {
             "ready": fields.configured(),
             "model": fields.model_name() if fields.configured() else None,
@@ -843,7 +840,9 @@ async def create_extraction(
     client = get_client()
     try:
         job = await client.parsing.create(
-            upload_file=(filename, contents, file.content_type or "application/pdf"),
+            # Always the PDF: an image was converted above, under a .pdf name.
+            upload_file=(intake.pdf_name(filename) if converted else filename, contents,
+                         "application/pdf" if converted else (file.content_type or "application/pdf")),
             tier=tier,
             version="latest",
         )

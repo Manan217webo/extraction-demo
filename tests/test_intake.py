@@ -191,12 +191,6 @@ def test_unsupported_upload_is_refused_with_the_accepted_types(world):
     assert up.status_code == 400 and "JPG" in up.json()["detail"]
 
 
-def test_session_lists_the_accepted_upload_types(world):
-    c = signed_in("jsmith")
-    session = c.get("/api/session").json()
-    assert ".pdf" in session["upload_types"] and ".jpg" in session["upload_types"]
-
-
 def test_images_on_a_file_server_are_listed_and_scanned_as_pdfs(world, tmp_path):
     folder = tmp_path / "s1"
     photo = encode(page_image(), "PNG")
@@ -223,3 +217,10 @@ def test_images_on_a_file_server_are_listed_and_scanned_as_pdfs(world, tmp_path)
     # Scanned once, the same photo reads as processed, not as changed.
     again = {e["name"]: e for e in c.get("/api/sources/s1/browse").json()["entries"]}
     assert again["Visit 3.png"]["status"] in ("processing", "processed")
+
+
+def test_only_tiff_frames_are_pages_an_animated_gif_is_one_picture():
+    frames = [page_image(), page_image(colour="#eeeeee"), page_image()]
+    data = encode(frames[0], "GIF", save_all=True, append_images=frames[1:], duration=200)
+    pdf, info = intake.as_pdf("animated.gif", data)
+    assert len(pdf_pages(pdf)) == 1 and info["pages"] == 1

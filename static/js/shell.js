@@ -206,7 +206,6 @@
     applyRail();
     if (def.crumbs) shell.setCrumbs(def.crumbs(ctx));
     else if (def.name === "review") shell.setCrumbs([SECTION.inbox, { label: "Review" }]);
-    else if (def.name === "upload") shell.setCrumbs([SECTION.sources, { label: "Upload a PDF" }]);
     else if (SECTION[def.nav]) shell.setCrumbs([{ label: SECTION[def.nav].label }]);
     else shell.setCrumbs([{ label: typeof def.title === "string" ? def.title : "eSource" }]);
   });

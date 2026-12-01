@@ -76,9 +76,10 @@ def looks_like_pdf(data: bytes) -> bool:
 
 def _frames(image: Image.Image) -> list[Image.Image]:
     count = getattr(image, "n_frames", 1) or 1
-    # An animated GIF or WebP is one picture shown many times, not a stack of
-    # pages; only TIFF (and HEIF image sequences) hold real pages.
-    if image.format not in ("TIFF", "HEIF", "MPO") or count <= 1:
+    # Only TIFF holds real pages. The extra frames of an animated GIF or WebP,
+    # a phone's MPO photo (preview and depth images) or a HEIC burst are not
+    # pages of the form: the first frame is the picture.
+    if image.format != "TIFF" or count <= 1:
         return [image.copy()]
     if count > MAX_FRAMES:
         raise IntakeError(f"This image has {count} pages. Files can have at most {MAX_FRAMES}.")
