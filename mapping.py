@@ -355,7 +355,18 @@ def build_form(form: dict[str, Any], rows: list[dict[str, Any]],
                 overflow.append({"section": section.get("name"), "table": group.get("label"),
                                  "rows_available": limit, "rows_read": max(beyond)})
             instances = instances[: limit or len(instances)]
-            if group.get("positional_rows"):
+            if group.get("positional_rows") and group.get("dynamic"):
+                # A dynamic table: the rows the EDC has, plus every further row
+                # filled in on the page (sent as new rows when saved). Rows keep
+                # their printed position, so a blank row in between stays.
+                filled = [
+                    instance for instance in instances
+                    if any(row.get("value") not in (None, "") for row in rows
+                           if row.get("section_id") == section_id
+                           and row.get("group_id") == group_id and row["instance"] == instance)
+                ]
+                kept = list(range(1, max([group.get("edc_rows") or 0, *filled, 1]) + 1))
+            elif group.get("positional_rows"):
                 # Every row Cronos defines is shown, filled or not. The form on
                 # the right is the CRF as the EDC holds it; a row the scan did
                 # not answer is an empty row for a reviewer to fill, not a row
@@ -398,6 +409,8 @@ def build_form(form: dict[str, Any], rows: list[dict[str, Any]],
                 "row_label": group["row_label"],
                 "row_names": group.get("row_names") or [],
                 "max_instances": group.get("max_instances"),
+                "dynamic": bool(group.get("dynamic")),
+                "edc_rows": group.get("edc_rows"),
                 "field_definitions": group.get("fields") or [],
                 "instances": built_instances,
             })

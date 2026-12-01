@@ -145,6 +145,23 @@ async def _fixture_save(path: Path, payload: dict[str, Any]) -> dict[str, Any]:
                 continue
             by_id = {f.get("field_id"): f for f in crf["fields"] if f.get("field_id") is not None}
             for sent in incoming.get("fields") or []:
+                if sent.get("new_row") and sent.get("field_id") is None:
+                    # A row a dynamic table doesn't have yet (docs/EDC-dynamic-tables.md):
+                    # copy the column's cell from an existing row, give it the next
+                    # field_id and the requested row number.
+                    template = next((f for f in crf["fields"]
+                                     if f.get("nParentSectionDtlID")
+                                     and f.get("field_name") == sent.get("field_name")
+                                     and f.get("field_col") == sent.get("field_col")), None)
+                    if template is None:
+                        continue
+                    new_id = max([f.get("field_id") or 0 for v in data.get("visits") or []
+                                  for c in v["crfs"] for f in c["fields"]] + [0]) + 1
+                    crf["fields"].append({**template, "field_id": new_id,
+                                          "table_row_number": sent.get("table_row_number"),
+                                          "field_row": sent.get("table_row_number"),
+                                          "value": sent.get("value", "")})
+                    continue
                 found = by_id.get(sent.get("field_id"))
                 if found is None:
                     found = next((f for f in crf["fields"]

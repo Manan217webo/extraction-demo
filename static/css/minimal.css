@@ -669,3 +669,8 @@ html[data-theme="dark"] .rv-open-original { background: #0e0e0d; }
 }
 .locate:hover { background: color-mix(in srgb, var(--accent-soft) 50%, var(--accent-line)); transform: none; }
 .locate::before { border-color: var(--accent); }
+
+/* "Add row" under a dynamic table. */
+.crf-add-row { margin: 8px 0 4px; min-height: 30px; padding: 0 12px; font-size: 13px; }
+/* A record that can't be changed shows no "Add row", even before the form redraws. */
+body.read-only .crf-add-row { display: none; }

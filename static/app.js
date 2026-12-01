@@ -2418,6 +2418,7 @@ function renderForm(payload) {
         empty.className = "crf-empty";
         empty.textContent = `No ${group.row_label.toLowerCase()} rows were found on the document.`;
         body.appendChild(empty);
+        if (canAddRows(group)) body.appendChild(addRowButton(section, group));
         return;
       }
       const columns = group.field_definitions || [];
@@ -2436,6 +2437,8 @@ function renderForm(payload) {
           body.appendChild(block);
         });
       }
+      // A dynamic table grows in the EDC: a row the read missed can be added here.
+      if (canAddRows(group)) body.appendChild(addRowButton(section, group));
     });
 
     card.appendChild(body);
@@ -2445,6 +2448,68 @@ function renderForm(payload) {
   payload.highlights = boxesToDraw(payload.form);
   setHighlights(payload.highlights);
   notifyFormChanged();
+}
+
+/* Rows are added only to a dynamic table on a record this person can change:
+   not read-only, and not submitted without "Process again". */
+function canAddRows(group) {
+  return Boolean(group.dynamic) && !state.readOnly && !state.reopenRequired;
+}
+
+function addRowButton(section, group) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "btn btn-quiet crf-add-row";
+  button.textContent = "Add row";
+  button.title = "Add a row the scan has but the read missed. It is sent to the EDC as a new row.";
+  button.addEventListener("click", () => addGroupRow(section, group));
+  return button;
+}
+
+/* One more row on a dynamic table: empty fields from the table's columns,
+   numbered after the last row, so the save sends it as a new EDC row. */
+function addGroupRow(section, group) {
+  if (!canAddRows(group)) {
+    toast("This record can't be changed here. A submitted record needs “Process again” first.", "error", 4500);
+    return;
+  }
+  const instances = group.instances || (group.instances = []);
+  const next = instances.reduce(
+    (most, instance) => Math.max(most, instance.source_instance || instance.instance || 0), 0) + 1;
+  const limit = group.max_instances || 50;
+  if (next > limit) {
+    toast(`This table holds at most ${limit} rows.`, "error", 4000);
+    return;
+  }
+  const fields = (group.field_definitions || []).map((definition) => {
+    const field = {
+      key: `${section.section_id}.${group.group_id}.${next}.${definition.field_id}`,
+      field_id: definition.field_id,
+      label: definition.label,
+      row_name: Boolean(definition.row_name),
+      type: definition.type || "text",
+      value: null,
+      raw_value: null,
+      status: "empty",
+      confidence: null,
+      issues: [],
+      source: { evidence: null, locator: null, page: null, anchored: false, rects: [], match: "none" },
+    };
+    ["unit", "options", "required", "min", "max"].forEach((name) => {
+      if (definition[name] != null) field[name] = definition[name];
+    });
+    return field;
+  });
+  instances.push({ instance: next, source_instance: next, fields });
+  renderForm(state.payload);
+  notifyFormChanged();
+  const first = fields.find((field) => !field.row_name && field.type !== "label");
+  const row = first && els.extractedScroll.querySelector(`.field[data-key="${cssEscape(first.key)}"]`);
+  if (row) {
+    row.scrollIntoView({ block: "center", behavior: "smooth" });
+    const input = row.querySelector("input, select, textarea");
+    if (input) input.focus({ preventScroll: true });
+  }
 }
 
 function renderGroupTable(group, columns) {

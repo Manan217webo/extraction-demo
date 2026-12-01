@@ -1164,6 +1164,10 @@
     const used = new Set();
     const sections = ((state.payload && state.payload.form) || {}).sections || [];
     return changes.map((change) => {
+      // The server names the exact field it sent; trust that first. (A new
+      // dynamic-table row is labelled "Medication (new row 3)", which no field
+      // label matches.)
+      if (change.key && !used.has(change.key)) { used.add(change.key); return change.key; }
       const edit = editForChange(change);
       if (edit && !used.has(edit.key)) { used.add(edit.key); return edit.key; }
       const crf = String(change.crfName || "").toLowerCase();

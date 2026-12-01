@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 from collections import Counter
 from difflib import SequenceMatcher
@@ -228,6 +229,43 @@ def is_structured(crf: dict[str, Any]) -> bool:
     )
 
 
+# ------------------------------------------------------------- dynamic tables
+#
+# The EDC is customisable: a table such as concomitant medications or adverse
+# events grows a row for every entry, however many the page has. Such a table
+# is read for every row filled in on the page, shown with all of them, and
+# rows the EDC does not have yet are sent as new rows (see build_save).
+#
+# Until the EDC says so itself, a table counts as dynamic when it is free entry
+# — no printed row names in its first column. A table whose rows are named
+# ("Pulse rate", "Temperature") is a fixed list of questions and never grows.
+# vAttributes can decide either way: "dynamic": true/false (or "allow_add_rows"),
+# or "control_name": "Dynamic Table".
+
+DYNAMIC_MAX_ROWS = max(1, int(os.getenv("DYNAMIC_TABLE_MAX_ROWS") or 50))
+
+
+def _flag(value: Any) -> Optional[bool]:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str) and value.strip():
+        return value.strip().lower() in ("1", "true", "yes", "y")
+    return None
+
+
+def is_dynamic_table(attributes: dict[str, Any], rows_are_named: bool) -> bool:
+    for key in ("dynamic", "allow_add_rows", "allowAddRows", "isDynamic"):
+        decided = _flag(attributes.get(key))
+        if decided is not None:
+            return decided
+    name = re.sub(r"[\s_-]", "", str(attributes.get("control_name") or "")).lower()
+    if name in ("dynamictable", "dynamicgrid", "repeatingtable"):
+        return True
+    return not rows_are_named
+
+
 def _int(value: Any) -> Optional[int]:
     try:
         return int(str(value).strip())
@@ -295,6 +333,7 @@ def build_structured_crf(crf: dict[str, Any]) -> dict[str, Any]:
     position = {id(field): index for index, field in enumerate(fields)}
 
     built_fields: list[dict[str, Any]] = []
+    new_rows: dict[str, dict[str, Any]] = {}
     group: Optional[dict[str, Any]] = None
     row_labels: list[str] = []
     taken: set[str] = set()
@@ -307,6 +346,7 @@ def build_structured_crf(crf: dict[str, Any]) -> dict[str, Any]:
             group, row_labels, mapped = _structured_group(
                 field, cells.get(field.get("field_seq")) or [], section_id, position
             )
+            new_rows[group["group_id"]] = group.pop("_new_row")
             address.update(mapped)
             continue
         field_id = _unique(_slug(field.get("field_name") or "", f"F{field.get('field_id')}"), taken)
@@ -341,6 +381,9 @@ def build_structured_crf(crf: dict[str, Any]) -> dict[str, Any]:
                 for i, f in enumerate(fields)
             ],
             "rows": [[]] * len(row_labels),
+            # How to add a row to a dynamic table: per group, the template cell
+            # of each column and the EDC's last row number.
+            "new_rows": new_rows,
             "address": address,
             "matched": True,
             "matched_form": "edc-layout",
@@ -411,19 +454,30 @@ def _structured_group(container: dict[str, Any], cells: list[dict[str, Any]],
             address[f"{section_id}|{group_id}|{number}|{ids[column]}"] = position[id(cell)]
 
     attributes = _attributes(container)
+    dynamic = is_dynamic_table(attributes, first_labels_rows)
+    # A new row copies each column's cell from the first row the EDC has:
+    # its name, control and place in the table, with no field_id yet.
+    templates = {}
+    for column in columns:
+        sample = next((by_cell[(row, column)] for row in rows if (row, column) in by_cell), None)
+        if sample is not None and column in ids:
+            templates[ids[column]] = position[id(sample)]
     group = {
         "group_id": group_id,
         "label": container.get("field_name") or "Rows",
         "row_label": container.get("field_name") or "Row",
-        # The rows the EDC returned cells for are the rows it can store. A
-        # dynamic table can declare more ("rows" in vAttributes) than it has
-        # cells for yet; a value typed into such a row would have no field_id
-        # to go to, so only the rows with cells are offered.
-        "max_instances": len(rows) or 1,
+        # A dynamic table is read for as many rows as the page has; a fixed one
+        # for the rows the EDC holds.
+        "max_instances": DYNAMIC_MAX_ROWS if dynamic else (len(rows) or 1),
+        "edc_rows": len(rows),
+        "dynamic": dynamic,
         "declared_rows": _int(attributes.get("rows")),
         "positional_rows": True,
         "row_names": labels,
         "fields": definitions,
+        # Server-side only (moved into the CRF's edc block by the caller).
+        "_new_row": {"templates": templates, "last_row": max(rows) if rows else 0,
+                     "edc_rows": len(rows)},
     }
     return group, labels, address
 
@@ -750,23 +804,72 @@ def build_save(definition: dict[str, Any], form: dict[str, Any],
         images_by_index: dict[int, dict[str, Any]] = {}
         keys: dict[int, str] = {}
         labels: dict[int, Optional[str]] = {}
+        new_cells: list[dict[str, Any]] = []
+        dynamic = {g["group_id"]: bool(g.get("dynamic")) for g in section.get("groups") or []}
 
-        def place(field: dict[str, Any], key: str, addr: str, row: Optional[int]) -> None:
+        def add_new_cell(field: dict[str, Any], key: str, row: int,
+                         growth: dict[str, Any], template_index: int) -> None:
+            """A cell of a row the dynamic table doesn't have yet (assumed contract,
+            docs/EDC-dynamic-tables.md): the column's template cell with no
+            field_id, the EDC row number it should get, and new_row: true."""
+            if field.get("value") in (None, ""):
+                return  # an empty cell of a new row is not sent
+            if set(field.get("issues") or []) & BLOCKING_ISSUES:
+                warnings.append(f"“{field['label']}” in new row {row} reads {field['value']!r}, "
+                                "which this field cannot hold. It was not sent.")
+                return
+            slot = meta["fields"][template_index]
+            record = slot.get("record") or {}
+            # Row N on screen past the EDC's existing rows is that many rows
+            # after the EDC's last one.
+            edc_row = growth["last_row"] + (row - growth.get("edc_rows", 0))
+            value = _as_text(field["value"])
+            cell = {"field_id": None,
+                    "field_name": record.get("field_name") or slot["fieldName"],
+                    "value": value,
+                    "table_row_number": edc_row,
+                    "new_row": True}
+            for name in ("control_type", "field_col", "field_seq", "nParentSectionDtlID"):
+                if record.get(name) is not None:
+                    cell[name] = record[name]
+            new_cells.append({"cell": cell, "key": field.get("key") or key,
+                              "label": field.get("label"), "row": edc_row})
+            crop_key = field.get("key") or key
+            crop = crops.get(crop_key)
+            if crop and crop.get("base64Data"):
+                used_crops.add(crop_key)
+                images.append({"field_id": None, "field_name": cell["field_name"],
+                               "table_row_number": edc_row, "new_row": True,
+                               **({"nParentSectionDtlID": cell["nParentSectionDtlID"]}
+                                  if "nParentSectionDtlID" in cell else {}),
+                               "fileName": f"{str(crop_key).replace('.', '_')}.png",
+                               "contentType": crop.get("contentType") or "image/png",
+                               "base64Data": crop["base64Data"]})
+
+        def place(field: dict[str, Any], key: str, addr: str, row: Optional[int],
+                  group_id: Optional[str] = None) -> None:
             if field.get("type") == "label":
                 return  # printed text in the EDC, not data entry
             index = address.get(addr)
             if index is None:
+                row_exists = any(k.startswith(addr.rsplit("|", 1)[0] + "|") for k in address)
+                growth = (meta.get("new_rows") or {}).get(group_id or "") if group_id else None
+                template = (growth or {}).get("templates", {}).get(field.get("field_id"))
                 # The row-label column is ours, not the EDC's; it has nowhere to go.
                 if field.get("value") is not None and field.get("edc_index") is not None:
                     warnings.append(f"“{field['label']}” has no field in the EDC and was not sent.")
+                elif row is not None and not row_exists and growth and template is not None \
+                        and dynamic.get(group_id or ""):
+                    # A dynamic table row the EDC hasn't got yet: sent as a new
+                    # row, built from the column's template cell.
+                    add_new_cell(field, key, row, growth, template)
                 elif field.get("value") is not None and row is not None \
-                        and not field.get("row_name") \
-                        and not any(k.startswith(addr.rsplit("|", 1)[0] + "|") for k in address):
-                    # A whole table row the EDC holds no cells for (a dynamic
-                    # table not yet grown to fit): never lose it quietly. A row
-                    # that exists but lacks this one cell — "Unit" printed only
-                    # on the temperature row — is a cell that isn't there, not
-                    # a missing row.
+                        and not field.get("row_name") and not row_exists:
+                    # A whole row the EDC holds no cells for, in a table that
+                    # can't grow: never lose it quietly. A row that exists but
+                    # lacks this one cell — "Unit" printed only on the
+                    # temperature row — is a cell that isn't there, not a
+                    # missing row.
                     warnings.append(f"“{field['label']}” in row {row} of {meta['crfName']} has "
                                     "no field in the EDC and was not sent. Add the row in the "
                                     "EDC, then submit again.")
@@ -833,7 +936,7 @@ def build_save(definition: dict[str, Any], form: dict[str, Any],
                            f"{instance['instance']}.{field['field_id']}")
                     place(field, key,
                           f"{section['section_id']}|{group['group_id']}|{row}|{field['field_id']}",
-                          row)
+                          row, group["group_id"])
 
         for name, indices in repeated_names(meta).items():
             written = [index for index in indices if values.get(index)]
@@ -864,7 +967,7 @@ def build_save(definition: dict[str, Any], form: dict[str, Any],
             })
 
         structured = all(f.get("field_id") is not None for f in meta["fields"])
-        if not values:
+        if not values and not new_cells:
             # Nothing on this CRF differs from the EDC: send nothing for it, not
             # even the page images.
             used_crops.update(k for k in crops if k.startswith(f"{section['section_id']}."))
@@ -875,6 +978,13 @@ def build_save(definition: dict[str, Any], form: dict[str, Any],
                             "field_id": slot.get("field_id"), "fieldName": slot["fieldName"],
                             "key": keys.get(index), "label": labels.get(index) or slot["fieldName"],
                             "old": slot.get("value") or "", "new": value})
+        for added in new_cells:
+            changes.append({"crfName": meta["crfName"], "crfId": meta["crfId"],
+                            "field_id": None, "fieldName": added["cell"]["field_name"],
+                            "key": added["key"],
+                            "label": f"{added['label'] or added['cell']['field_name']} "
+                                     f"(new row {added['row']})",
+                            "old": "", "new": added["cell"]["value"], "new_row": True})
         crf: dict[str, Any] = {
             "crfName": meta["crfName"],
             "crfId": meta["crfId"],
@@ -891,7 +1001,9 @@ def build_save(definition: dict[str, Any], form: dict[str, Any],
                        # apart by position, so this CRF goes as its full list, the
                        # untouched fields carrying the values the EDC already has.
                        [_save_field(field, values.get(field["index"], field.get("value") or ""))
-                        for field in meta["fields"]]),
+                        for field in meta["fields"]])
+                      # Rows a dynamic table doesn't have yet, after the fields it has.
+                      + [added["cell"] for added in new_cells],
             "images": images,
         }
         crfs.append(crf)

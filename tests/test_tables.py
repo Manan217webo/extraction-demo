@@ -2,8 +2,8 @@
 
 Covers the scenarios raised in the 26-Nov-2026 eSource meeting: every cell goes
 to its own EDC field, partly filled and edited tables send only what changed,
-cleared cells are sent as blanks, and a row the EDC has no cells for is never
-dropped without the reviewer being told.
+cleared cells are sent as blanks, a dynamic (free-entry) table is read and sent
+for every row on the page, and a fixed table never drops a row unseen.
 """
 
 from __future__ import annotations
@@ -26,13 +26,16 @@ def _cell(fid, name, row, col, control="text", value="", seq=4):
             "nParentSectionDtlID": 1, "value": value}
 
 
-def _meds_crf(rows=3, declared=None, values=None):
-    """A free-entry table (S No., Medication, Dose) with `rows` rows of cells."""
+def _meds_crf(rows=3, declared=None, values=None, dynamic=None):
+    """A free-entry table (S No., Medication, Dose) with `rows` rows of cells.
+    `dynamic` sets the EDC's own flag; left out, a free-entry table is dynamic."""
     values = values or {}
+    attributes = {"control_name": "Table", "rows": str(declared or rows), "columns": "3"}
+    if dynamic is not None:
+        attributes["dynamic"] = dynamic
     fields = [{"field_id": 1, "field_name": "Concomitant medications", "control_type": "table",
                "field_col": 1, "field_row": 1, "field_seq": 4,
-               "vAttributes": json.dumps({"control_name": "Table",
-                                          "rows": str(declared or rows), "columns": "3"})}]
+               "vAttributes": json.dumps(attributes)}]
     fid = 100
     for row in range(1, rows + 1):
         for col, name in enumerate(("S No.", "Medication", "Dose"), start=1):
@@ -59,13 +62,22 @@ def _ids(definition):
 
 
 def _save(definition, form):
+    """({field_id: value} for fields the EDC has, warnings). New rows: _new_cells."""
     body, warnings = visit_forms.build_save(definition, form, {})
     body.pop("_delta", None)
     sent = {}
     for crf in body["crfs"]:
         for field in crf["fields"]:
-            sent[field["field_id"]] = field["value"]
+            if not field.get("new_row"):
+                sent[field["field_id"]] = field["value"]
     return sent, warnings
+
+
+def _new_cells(definition, form):
+    body, _ = visit_forms.build_save(definition, form, {})
+    delta = body.pop("_delta")
+    cells = [f for crf in body["crfs"] for f in crf["fields"] if f.get("new_row")]
+    return cells, delta
 
 
 def _cell_id(crf, row, name):
@@ -76,25 +88,47 @@ def _cell_id(crf, row, name):
 # --------------------------------------------------------------------------- layout
 
 
-def test_every_row_with_cells_is_offered_and_no_more():
-    crf = _meds_crf(rows=2, declared=5)
+def test_a_fixed_table_offers_every_row_with_cells_and_no_more():
+    crf = _meds_crf(rows=2, declared=5, dynamic=False)
     group = visit_forms.build_structured_crf(crf)["section"]["group"]
-    assert group["max_instances"] == 2
+    assert group["max_instances"] == 2 and not group["dynamic"]
     assert group["declared_rows"] == 5
 
 
 def test_rows_the_edc_returns_beyond_its_declared_count_are_not_hidden():
-    crf = _meds_crf(rows=4, declared=2)
+    crf = _meds_crf(rows=4, declared=2, dynamic=False)
     group = visit_forms.build_structured_crf(crf)["section"]["group"]
     assert group["max_instances"] == 4
 
 
-def test_fixture_vital_signs_table_names_its_rows():
+def test_a_free_entry_table_is_dynamic_and_read_for_every_row():
+    crf = _meds_crf(rows=1)
+    group = visit_forms.build_structured_crf(crf)["section"]["group"]
+    assert group["dynamic"] and group["edc_rows"] == 1
+    assert group["max_instances"] == visit_forms.DYNAMIC_MAX_ROWS
+
+
+def test_a_table_with_named_rows_is_fixed_unless_the_edc_says_otherwise():
     visits = json.loads((ROOT / "edc_fixtures" / "visits.json").read_text())["visits"]
-    vitals = next(c for v in visits for c in v["crfs"] if c["crfName"] == "VITAL SIGNS")
-    group = visit_forms.build_structured_crf(vitals)["section"]["group"]
-    assert group["max_instances"] == 5
-    assert group["row_names"][0] == "Pulse rate (beats/min)"
+    vitals = copy.deepcopy(next(c for v in visits for c in v["crfs"] if c["crfName"] == "VITAL SIGNS"))
+    assert not visit_forms.build_structured_crf(vitals)["section"]["group"]["dynamic"]
+    table = next(f for f in vitals["fields"] if f.get("control_type") == "table")
+    table["vAttributes"] = json.dumps({"control_name": "Dynamic Table"})
+    assert visit_forms.build_structured_crf(vitals)["section"]["group"]["dynamic"]
+
+
+def test_the_edc_flag_wins_over_the_default():
+    assert not visit_forms.build_structured_crf(_meds_crf(dynamic="false"))["section"]["group"]["dynamic"]
+    assert visit_forms.build_structured_crf(_meds_crf(dynamic=True))["section"]["group"]["dynamic"]
+
+
+def test_the_reader_is_told_to_read_every_row_of_a_dynamic_table():
+    import fields
+    definition = visit_forms.build_definition(_visit(_meds_crf(rows=1)), [])
+    messages = fields.form_prompt("", definition, {})
+    assert "Read EVERY filled row" in json.dumps(messages)
+    fixed = visit_forms.build_definition(_visit(_meds_crf(rows=1, dynamic=False)), [])
+    assert "Read EVERY filled row" not in json.dumps(fields.form_prompt("", fixed, {}))
 
 
 # --------------------------------------------------------------------------- entry → save
@@ -181,8 +215,8 @@ def test_label_column_is_never_sent():
 # --------------------------------------------------------------------------- overflow
 
 
-def test_rows_read_beyond_the_edc_table_are_reported():
-    crf = _meds_crf(rows=2)
+def test_rows_read_beyond_a_fixed_table_are_reported():
+    crf = _meds_crf(rows=2, dynamic=False)
     definition = visit_forms.build_definition(_visit(crf), [])
     sid, gid, ids = _ids(definition)
     reads = [_read(sid, gid, n, ids["Medication"], f"Drug {n}") for n in (1, 2, 3, 4)]
@@ -200,8 +234,8 @@ def test_no_overflow_notice_when_everything_fits():
     assert "table_overflow" not in form
 
 
-def test_a_value_in_a_row_without_edc_cells_warns_instead_of_vanishing():
-    crf = _meds_crf(rows=1)
+def test_a_value_in_a_row_a_fixed_table_lacks_warns_instead_of_vanishing():
+    crf = _meds_crf(rows=1, dynamic=False)
     definition = visit_forms.build_definition(_visit(crf), [])
     sid, gid, ids = _ids(definition)
     form = mapping.build_form(definition, [], None)
@@ -233,3 +267,100 @@ def test_a_cell_missing_from_an_existing_row_is_not_reported_as_a_missing_row():
     sent, warnings = _save(definition, mapping.build_form(definition, reads, None))
     assert sent == {12: "72", 23: "C"}
     assert warnings == []
+
+
+# --------------------------------------------------------------------------- dynamic rows
+
+
+def test_every_row_on_the_page_is_shown_for_a_dynamic_table():
+    crf = _meds_crf(rows=2)
+    definition = visit_forms.build_definition(_visit(crf), [])
+    sid, gid, ids = _ids(definition)
+    reads = [_read(sid, gid, n, ids["Medication"], f"Drug {n}") for n in (1, 2, 3, 4, 5)]
+    form = mapping.build_form(definition, reads, None)
+    rows = form["sections"][0]["groups"][0]["instances"]
+    assert len(rows) == 5 and "table_overflow" not in form
+    assert [f["value"] for r in rows for f in r["fields"] if f["field_id"] == ids["Medication"]] == \
+        [f"Drug {n}" for n in range(1, 6)]
+
+
+def test_rows_the_edc_lacks_are_sent_as_new_rows():
+    crf = _meds_crf(rows=2)
+    definition = visit_forms.build_definition(_visit(crf), [])
+    sid, gid, ids = _ids(definition)
+    reads = [_read(sid, gid, 1, ids["Medication"], "Paracetamol"),
+             _read(sid, gid, 3, ids["Medication"], "Aspirin"),
+             _read(sid, gid, 3, ids["Dose"], "75 mg"),
+             _read(sid, gid, 4, ids["Medication"], "Metformin")]
+    form = mapping.build_form(definition, reads, None)
+    sent, warnings = _save(definition, form)
+    assert sent == {_cell_id(crf, 1, "Medication"): "Paracetamol"} and warnings == []
+    cells, delta = _new_cells(definition, form)
+    assert [(c["table_row_number"], c["field_name"], c["value"]) for c in cells] == [
+        (3, "Medication", "Aspirin"), (3, "Dose", "75 mg"), (4, "Medication", "Metformin")]
+    for cell in cells:
+        assert cell["field_id"] is None and cell["new_row"] is True
+        assert cell["nParentSectionDtlID"] == 1 and cell["field_seq"] == 4
+        assert cell["field_col"] == (2 if cell["field_name"] == "Medication" else 3)
+    new = [c for c in delta["changes"] if c.get("new_row")]
+    assert {c["label"] for c in new} == {"Medication (new row 3)", "Dose (new row 3)",
+                                         "Medication (new row 4)"}
+
+
+def test_a_blank_row_keeps_its_place_and_empty_cells_are_not_sent():
+    crf = _meds_crf(rows=1)
+    definition = visit_forms.build_definition(_visit(crf), [])
+    sid, gid, ids = _ids(definition)
+    form = mapping.build_form(definition, [_read(sid, gid, 4, ids["Dose"], "5 mg")], None)
+    assert len(form["sections"][0]["groups"][0]["instances"]) == 4
+    cells, _ = _new_cells(definition, form)
+    assert [(c["table_row_number"], c["field_name"]) for c in cells] == [(4, "Dose")]
+
+
+def test_new_row_numbers_follow_the_edc_last_row():
+    crf = _meds_crf(rows=2)
+    for field in crf["fields"]:  # the EDC numbers its rows 5 and 6
+        if field.get("table_row_number"):
+            field["table_row_number"] += 4
+            field["field_row"] += 4
+    definition = visit_forms.build_definition(_visit(crf), [])
+    sid, gid, ids = _ids(definition)
+    form = mapping.build_form(definition, [_read(sid, gid, 3, ids["Medication"], "Aspirin")], None)
+    cells, _ = _new_cells(definition, form)
+    assert [c["table_row_number"] for c in cells] == [7]
+
+
+def test_a_reviewer_row_added_on_screen_is_sent_as_a_new_row():
+    crf = _meds_crf(rows=1)
+    definition = visit_forms.build_definition(_visit(crf), [])
+    _, _, ids = _ids(definition)
+    form = mapping.build_form(definition, [], None)
+    group = form["sections"][0]["groups"][0]
+    added = copy.deepcopy(group["instances"][0])
+    added.update(instance=2, source_instance=2)
+    for field in added["fields"]:
+        field.update(value="Insulin" if field["field_id"] == ids["Medication"] else None,
+                     status="manual")
+    group["instances"].append(added)
+    cells, _ = _new_cells(definition, form)
+    assert [(c["table_row_number"], c["value"]) for c in cells] == [(2, "Insulin")]
+
+
+def test_the_sample_edc_creates_the_new_rows(tmp_path):
+    import asyncio
+    import edc
+    crf = _meds_crf(rows=1)
+    fixture = {"visits": [{"protocolNo": "P1", "screeningNo": "S1", "visitName": "Visit 2",
+                           "crfs": [crf]}]}
+    path = tmp_path / "visits.json"
+    path.write_text(json.dumps(fixture))
+    definition = visit_forms.build_definition(_visit(copy.deepcopy(crf)), [])
+    sid, gid, ids = _ids(definition)
+    form = mapping.build_form(definition, [_read(sid, gid, 2, ids["Medication"], "Aspirin")], None)
+    body, _ = visit_forms.build_save(definition, form, {})
+    body.pop("_delta")
+    asyncio.run(edc._fixture_save(path, body))
+    saved = json.loads(path.read_text())["visits"][0]["crfs"][0]["fields"]
+    row2 = [f for f in saved if f.get("table_row_number") == 2]
+    assert [(f["field_name"], f["value"]) for f in row2] == [("Medication", "Aspirin")]
+    assert row2[0]["field_id"] not in {f["field_id"] for f in crf["fields"]}

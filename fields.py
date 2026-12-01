@@ -395,7 +395,19 @@ def form_prompt(document: str, form: dict[str, Any], header: dict[str, Any],
             lines.extend(describe(f) for f in section["fields"])
         group = section.get("group")
         if group:
-            if group.get("positional_rows"):
+            if group.get("positional_rows") and group.get("dynamic"):
+                # The EDC grows this table to fit: every row written on the
+                # page is wanted, not just the rows the EDC has so far.
+                counting = (
+                    f"one instance per {group['row_label'].lower()} row filled in on "
+                    f"the page, numbered by its position in that table — row 1 is "
+                    f"instance 1, row 2 is instance 2, and so on. Read EVERY filled "
+                    f"row, however many there are (up to {group['max_instances']}); the "
+                    f"same column repeats on each row with that row's own value. If a "
+                    f"row is blank, leave that instance out; never renumber the rows "
+                    f"that follow it"
+                )
+            elif group.get("positional_rows"):
                 # The EDC stores these rows by position and gives them no labels,
                 # so an instance number is the printed row, not a running count.
                 # Skipping a row must leave a hole rather than shift the rest up.

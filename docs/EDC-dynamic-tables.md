@@ -1,0 +1,111 @@
+# Dynamic tables — what eSource assumes from the EDC
+
+Status: **assumed, not yet confirmed by the EDC team** (December 2026).
+eSource is built and tested against these assumptions. If the EDC behaves
+differently, only `visit_forms.py` (`is_dynamic_table`, `build_save` →
+`add_new_cell`) needs to change.
+
+## The problem
+
+A dynamic table (concomitant medications, adverse events, …) can hold any
+number of rows: the same columns repeat once per entry. The EDC is
+customisable and can create rows on demand. eSource used to read and send only
+the rows the EDC already had, so entries written on further rows of the paper
+were never read or sent.
+
+eSource now reads **every filled row on the page**, shows them all for review
+(the reviewer can also add a row the read missed), and sends rows the EDC does
+not have yet as **new rows**.
+
+## 1. Telling a dynamic table from a fixed one (`GetVisitCRFData`)
+
+We assume the table's container field (`control_type: "table"`) says so in
+`vAttributes`:
+
+```json
+{ "control_name": "Table", "dynamic": true, "rows": "1", "columns": "3" }
+```
+
+- `"dynamic": true` (or `"control_name": "Dynamic Table"`) — rows can be added.
+- `"dynamic": false` — a fixed table; never add rows.
+
+**Until the EDC sends this flag**, eSource decides by layout: a table whose
+first column is a `label` control (named rows such as "Pulse rate",
+"Temperature") is fixed; a free-entry table is dynamic.
+
+We also assume a dynamic table always comes back with **at least one row of
+cells** (empty is fine): each new row copies its columns from that row.
+
+## 2. Saving a new row (`SaveVisitCRFData`)
+
+Cells of rows the EDC already has are sent exactly as today, by `field_id`.
+
+A cell of a row the EDC does not have yet is sent in the same `fields` list as:
+
+```json
+{
+  "field_id": null,
+  "field_name": "Medication",
+  "value": "Aspirin",
+  "table_row_number": 4,
+  "control_type": "text",
+  "field_col": 2,
+  "field_seq": 3,
+  "nParentSectionDtlID": 1787761349999,
+  "new_row": true
+}
+```
+
+`field_name`, `control_type`, `field_col`, `field_seq` and
+`nParentSectionDtlID` are copied from the same column of the table's existing
+row, so the EDC knows which table and which column the cell belongs to.
+
+We assume the EDC will:
+
+1. Create row `table_row_number` in the table identified by
+   `nParentSectionDtlID` (and `field_seq`), with a new `field_id` for each cell.
+2. Treat every `new_row` cell with the same `table_row_number` in one request
+   as one row. Columns not sent (left blank on the page) are created empty.
+3. Accept row numbers that are not consecutive: a blank row on the page keeps
+   its place, so rows 2 and 4 may arrive without row 3. Create row 3 empty,
+   or keep the gap.
+
+**Row numbers:** the first new row is the EDC's highest existing
+`table_row_number` + 1, and so on, in page order.
+
+## 3. Source images for new-row cells
+
+A crop for a new-row cell goes in `images` without a `field_id`:
+
+```json
+{ "field_id": null, "field_name": "Medication", "table_row_number": 4,
+  "new_row": true, "nParentSectionDtlID": 1787761349999,
+  "fileName": "C27899_C27899TBL_4_MEDICATION.png",
+  "contentType": "image/png", "base64Data": "…" }
+```
+
+We assume the EDC attaches it to the new cell with that name in that row.
+
+## 4. Response (nice to have)
+
+eSource reads the visit again after saving, so it does not depend on the
+response. Returning the new ids would still help:
+
+```json
+"crfs": [{ "crfId": 27899, "status": "Saved",
+           "newRows": [{ "table_row_number": 4, "field_name": "Medication", "field_id": 9010 }] }]
+```
+
+## 5. Limits
+
+eSource reads up to 50 rows per dynamic table (`DYNAMIC_TABLE_MAX_ROWS`). If
+the EDC has its own limit, send it as `vAttributes.max_rows`.
+
+## Where this lives in eSource
+
+- `visit_forms.is_dynamic_table` — the dynamic/fixed decision.
+- `visit_forms._structured_group` — row count, read limit, per-column templates.
+- `visit_forms.build_save` / `add_new_cell` — the new-row cells and images.
+- `fields.form_prompt` — tells the reader to read every filled row.
+- `edc._fixture_save` — the sample EDC implements this contract, for development.
+- `tests/test_tables.py` — the contract as tests.
