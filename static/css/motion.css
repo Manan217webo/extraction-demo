@@ -1,0 +1,225 @@
+/* Webo Healthtech eSource — motion.
+
+   Loaded last. Movement that explains what happened: a screen settles in, its
+   rows arrive in a short cascade, a control answers a press, a menu opens out
+   of its button, a success pops, an error shakes once, a theme change fades.
+   Everything is short (120–450 ms), eases out, and stops: nothing loops but
+   things that are genuinely still working (spinners, "running" dots).
+
+   Rules:
+   - General transitions use :where() (no specificity), so any element that
+     already defines its own transition keeps it.
+   - Lists cascade only while their screen is entering (.wh-view.is-entering,
+     set for 1.5 s by the router), so rows that refresh every few seconds
+     don't replay their entrance and flicker.
+   - prefers-reduced-motion: styles.css already cuts every animation and
+     transition to ~0 ms for people who ask for less motion. */
+
+:root {
+  --m-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --m-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --m-fast: 140ms;
+  --m-med: 240ms;
+  --m-slow: 420ms;
+}
+
+/* ================================================================ keyframes */
+
+@keyframes m-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes m-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes m-pop {
+  0% { opacity: 0; transform: scale(0.6); }
+  60% { opacity: 1; transform: scale(1.1); }
+  100% { opacity: 1; transform: scale(1); }
+}
+@keyframes m-shake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-5px); }
+  40% { transform: translateX(5px); }
+  60% { transform: translateX(-3px); }
+  80% { transform: translateX(2px); }
+}
+@keyframes m-drop { from { opacity: 0; transform: translateY(-6px) scale(0.98); } to { opacity: 1; transform: none; } }
+@keyframes m-slide-down { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+@keyframes m-tick { 0% { transform: scale(0.8); } 60% { transform: scale(1.12); } 100% { transform: scale(1); } }
+@keyframes m-glow {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--success) 45%, transparent); }
+  100% { box-shadow: 0 0 0 10px color-mix(in srgb, var(--success) 0%, transparent); }
+}
+
+/* ============================================================= interaction */
+
+/* Every control eases between states instead of snapping. */
+:where(button, a, input, select, textarea, summary, label, [role="button"], [role="tab"],
+       .btn, .wh-btn, .wh-icon-btn, .wh-nav-link, .wh-tab, .wh-pick, .wh-toggle-chip,
+       .wh-seg-btn, .wh-cmdk-btn, .wh-card, .wh-stat, .wh-dash-row, .wh-pal-option,
+       .wh-tree-row, .wh-src-folder, .wh-batch-card, .wh-split-card, .locate, .issue,
+       .reason-tag, .field, .crf-table td, .wh-chip, .rv-pill, .wh-row td) {
+  transition:
+    background-color var(--m-fast) var(--m-ease),
+    border-color var(--m-fast) var(--m-ease),
+    color var(--m-fast) var(--m-ease),
+    box-shadow var(--m-med) var(--m-ease),
+    opacity var(--m-fast) var(--m-ease),
+    transform var(--m-fast) var(--m-ease);
+}
+
+/* A press is felt. */
+:where(.btn, .wh-btn, .wh-icon-btn, .wh-pick, .wh-toggle-chip, .wh-seg-btn, .wh-cmdk-btn,
+       .link-btn, .locate, .reason-tag, .wh-nav-link, .crf-add-row):active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* Cards and stat tiles lift a little under the pointer. */
+@media (hover: hover) {
+  :where(a.wh-stat-link, .wh-batch-card, .wh-src-folder, .wh-split-card):hover {
+    transform: translateY(-1px);
+    box-shadow: 0 1px 2px rgba(20, 20, 15, 0.05), 0 6px 16px rgba(20, 20, 15, 0.06);
+  }
+}
+
+/* Focus rings grow in rather than appear. */
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  transition: outline-offset var(--m-fast) var(--m-ease), box-shadow var(--m-fast) var(--m-ease);
+}
+
+input[type="checkbox"]:checked, input[type="radio"]:checked,
+.wh-check:checked { animation: m-tick 220ms var(--m-spring); }
+
+/* A status dot eases to its new colour when a record moves on. */
+.wh-chip::before, .wh-stat :is(dt, .wh-stat-label)::before, .rv-pill-dot {
+  transition: background-color var(--m-slow) var(--m-ease);
+}
+.wh-conf-fill { transition: width var(--m-slow) var(--m-ease), background-color var(--m-slow) var(--m-ease); }
+.wh-stat :is(dd, .wh-stat-value) { transition: color var(--m-slow) var(--m-ease); }
+
+/* ================================================================= screens */
+
+/* The whole review viewer settles in when a document opens. */
+.viewer:not(.hidden) { animation: m-fade var(--m-med) var(--m-ease) both; }
+.split-pane, .pane-body { transition: opacity var(--m-med) var(--m-ease); }
+
+/* Sign-in: the form rises, the side panel's lines follow one by one. */
+.login-overlay:not(.hidden) .login-card { animation: m-rise 480ms var(--m-ease) both; }
+.login-overlay:not(.hidden) .login-aside > * { animation: m-rise 520ms var(--m-ease) both; }
+.login-overlay:not(.hidden) .login-aside > :nth-child(1) { animation-delay: 80ms; }
+.login-overlay:not(.hidden) .login-aside > :nth-child(2) { animation-delay: 140ms; }
+.login-overlay:not(.hidden) .login-aside > :nth-child(3) { animation-delay: 200ms; }
+.login-overlay:not(.hidden) .login-aside > :nth-child(4) { animation-delay: 260ms; }
+
+/* Page head, then content. */
+.wh-view.is-entering .wh-page-head { animation: m-rise var(--m-slow) var(--m-ease) both; }
+
+/* ---------------------------------------------------------------- cascades */
+
+.wh-view.is-entering :is(
+  .wh-table tbody > tr,
+  .wh-dash-list > li,
+  .wh-stats > *,
+  .wh-batch-cards > *,
+  .wh-src-folders > *,
+  .wh-tree > li,
+  .wh-lanes-row,
+  .wh-split-card,
+  .wh-card
+) { animation: m-rise var(--m-slow) var(--m-ease) both; }
+
+.wh-view.is-entering :is(.wh-table tbody > tr, .wh-dash-list > li, .wh-stats > *,
+  .wh-batch-cards > *, .wh-src-folders > *, .wh-tree > li, .wh-lanes-row):nth-child(2) { animation-delay: 30ms; }
+.wh-view.is-entering :is(.wh-table tbody > tr, .wh-dash-list > li, .wh-stats > *,
+  .wh-batch-cards > *, .wh-src-folders > *, .wh-tree > li, .wh-lanes-row):nth-child(3) { animation-delay: 60ms; }
+.wh-view.is-entering :is(.wh-table tbody > tr, .wh-dash-list > li, .wh-stats > *,
+  .wh-batch-cards > *, .wh-src-folders > *, .wh-tree > li, .wh-lanes-row):nth-child(4) { animation-delay: 90ms; }
+.wh-view.is-entering :is(.wh-table tbody > tr, .wh-dash-list > li, .wh-stats > *,
+  .wh-batch-cards > *, .wh-src-folders > *, .wh-tree > li, .wh-lanes-row):nth-child(5) { animation-delay: 120ms; }
+.wh-view.is-entering :is(.wh-table tbody > tr, .wh-dash-list > li, .wh-stats > *,
+  .wh-batch-cards > *, .wh-src-folders > *, .wh-tree > li, .wh-lanes-row):nth-child(6) { animation-delay: 150ms; }
+.wh-view.is-entering :is(.wh-table tbody > tr, .wh-dash-list > li, .wh-stats > *,
+  .wh-batch-cards > *, .wh-src-folders > *, .wh-tree > li, .wh-lanes-row):nth-child(7) { animation-delay: 180ms; }
+.wh-view.is-entering :is(.wh-table tbody > tr, .wh-dash-list > li, .wh-stats > *,
+  .wh-batch-cards > *, .wh-src-folders > *, .wh-tree > li, .wh-lanes-row):nth-child(8) { animation-delay: 210ms; }
+.wh-view.is-entering :is(.wh-table tbody > tr, .wh-dash-list > li, .wh-stats > *,
+  .wh-batch-cards > *, .wh-src-folders > *, .wh-tree > li, .wh-lanes-row):nth-child(n+9) { animation-delay: 240ms; }
+.wh-view.is-entering .wh-split-card:nth-child(2) { animation-delay: 60ms; }
+.wh-view.is-entering .wh-split-card:nth-child(3) { animation-delay: 120ms; }
+.wh-view.is-entering .wh-split-card:nth-child(n+4) { animation-delay: 180ms; }
+
+/* Command palette results and review flags arrive in order too. */
+.wh-pal-list .wh-pal-option { animation: m-fade var(--m-med) var(--m-ease) both; }
+.rv-hist-item, .rv-pf-row { animation: m-rise var(--m-med) var(--m-ease) both; }
+
+/* ======================================================== menus & popovers */
+
+.menu:not(.hidden), .recent-menu:not(.hidden) {
+  transform-origin: top right;
+  animation: m-drop 180ms var(--m-ease) both;
+}
+.credits-popover { transition: opacity var(--m-fast) var(--m-ease), transform var(--m-fast) var(--m-ease),
+  visibility var(--m-fast); }
+
+/* Panels that open below their trigger (reason picker, flag rail tips). */
+.rv-popover, .rv-reason, .wh-dup-reason.is-open { animation: m-drop 200ms var(--m-ease) both; }
+
+/* ================================================================= success */
+
+/* Toasts: the icon pops in after the card lands; an error shakes once. */
+.wh-toast-icon, .toast .toast-icon { animation: m-pop 420ms var(--m-spring) 90ms both; }
+.wh-toast--error .wh-toast-icon { animation: m-pop 420ms var(--m-spring) 90ms both, m-shake 420ms var(--m-ease) 480ms; }
+.wh-toast--success { animation: wh-toast-in var(--t-slow) var(--ease-out) both, m-glow 900ms var(--m-ease) 200ms; }
+
+/* Banners: a finished batch, a verified chain. */
+.wh-banner--success > .wh-icon, .wh-banner--success > svg,
+.wh-integrity.is-ok :is(.wh-icon, svg):first-child { animation: m-pop 460ms var(--m-spring) 120ms both; }
+
+/* Values marked sent, a draft saved, a check confirmed. */
+.sent-mark { animation: m-pop 360ms var(--m-spring) both; }
+.rv-pill--saved .rv-pill-dot { animation: m-pop 360ms var(--m-spring); }
+.rv-done { animation: m-rise var(--m-slow) var(--m-ease) both; }
+.wh-split-check:checked, .wh-tree-row[aria-selected="true"] { animation: m-tick 240ms var(--m-spring); }
+
+/* =================================================================== errors */
+
+/* An error arrives with a short slide; its icon shakes once to be noticed. */
+.wh-field-error, .wh-layer-error:not(:empty), .wh-row-error, .rv-sign-error:not(.hidden),
+.login-error:not(.hidden), .notice:not(.hidden), .wh-inline-note, .inline-notice,
+.wh-dup-reason {
+  animation: m-slide-down var(--m-med) var(--m-ease) both;
+}
+.login-error.m-shake { animation: m-slide-down var(--m-med) var(--m-ease) both, m-shake 420ms var(--m-ease) 60ms; }
+.wh-field.has-error .wh-input { animation: m-shake 380ms var(--m-ease); }
+
+.wh-empty-icon { animation: m-pop 460ms var(--m-spring) 60ms both; }
+.wh-empty--error .wh-empty-icon {
+  animation: m-pop 460ms var(--m-spring) 60ms both, m-shake 420ms var(--m-ease) 520ms;
+}
+.wh-empty-title, .wh-empty-body, .wh-empty-actions { animation: m-rise var(--m-slow) var(--m-ease) both; }
+.wh-empty-body { animation-delay: 60ms; }
+.wh-empty-actions { animation-delay: 120ms; }
+
+/* Offline / server-down banner: its warning icon breathes while it retries. */
+.wh-offline--offline .wh-icon, .wh-offline--server .wh-icon { animation: wh-pulse 1.6s ease-in-out infinite; }
+.wh-offline--online { animation: wh-drop var(--t-slow) var(--ease-out) both, m-glow 900ms var(--m-ease) 150ms; }
+
+/* A pill that turns to "error" or "offline" nudges once. */
+.rv-pill--error, .rv-pill--offline { animation: m-shake 420ms var(--m-ease); }
+
+/* =================================================================== theme */
+
+/* Switching light/dark fades colours instead of flashing (class set for 450 ms). */
+html.theme-shift, html.theme-shift *, html.theme-shift *::before, html.theme-shift *::after {
+  transition:
+    background-color 380ms var(--m-ease),
+    border-color 380ms var(--m-ease),
+    color 380ms var(--m-ease),
+    fill 380ms var(--m-ease),
+    stroke 380ms var(--m-ease),
+    box-shadow 380ms var(--m-ease) !important;
+}
+
+/* ========================================================== reduced motion */
+
+/* styles.css already cuts every animation and transition to ~0 ms; this just
+   keeps the infinite "breathing" icons still for those who ask. */
+@media (prefers-reduced-motion: reduce) {
+  .wh-offline .wh-icon { animation: none !important; }
+}

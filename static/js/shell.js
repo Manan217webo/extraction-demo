@@ -39,8 +39,16 @@
 
   const media = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
 
+  let themeShiftTimer = null;
   function applyTheme(theme) {
-    document.documentElement.setAttribute("data-theme", theme);
+    const root = document.documentElement;
+    if (root.getAttribute("data-theme") && root.getAttribute("data-theme") !== theme) {
+      // Fade the colours across (motion.css) rather than flash.
+      root.classList.add("theme-shift");
+      clearTimeout(themeShiftTimer);
+      themeShiftTimer = setTimeout(() => root.classList.remove("theme-shift"), 450);
+    }
+    root.setAttribute("data-theme", theme);
     const btn = $("theme-btn");
     WH.clear(btn).appendChild(ui.icon(theme === "dark" ? "sun" : "moon", { size: 18 }));
     const label = theme === "dark" ? "Switch to light theme" : "Switch to dark theme";

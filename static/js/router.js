@@ -187,8 +187,11 @@
   function mountInto(mount) {
     const screen = screenEl();
     WH.clear(screen);
-    const view = h("div", { class: "wh-view" });
+    // "is-entering" lets a new screen's rows cascade in (motion.css) without
+    // replaying when they refresh later.
+    const view = h("div", { class: "wh-view is-entering" });
     screen.appendChild(view);
+    setTimeout(() => view.classList.remove("is-entering"), 1500);
     try {
       current.instance = mount(view, current.ctx) || null;
     } catch (error) {

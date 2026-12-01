@@ -3459,6 +3459,10 @@ els.loginForm.addEventListener("submit", async (event) => {
         : error.message || "We couldn't sign you in. Please try again.";
     els.loginError.classList.toggle("is-locked", error.status === 423);
     els.loginError.classList.remove("hidden");
+    // Shake once per failed attempt, even when the message is the same.
+    els.loginError.classList.remove("m-shake");
+    void els.loginError.offsetWidth;
+    els.loginError.classList.add("m-shake");
     if (error.status !== 423) {
       els.loginPassword.focus();
     }
