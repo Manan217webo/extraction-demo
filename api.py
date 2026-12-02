@@ -1151,8 +1151,37 @@ class PreflightRequest(BaseModel):
     payload: dict[str, Any]
 
 
+async def _performed_by(request: Request) -> Any:
+    """The EDC's Performed By: the signed-in Cronos user's iUserRoleMatrixID,
+    or 0 (accepted by the EDC for now) when there is none."""
+    try:
+        import store
+        grant = await cronos_auth.load_grant(store.get_redis(), _session_token(request))
+    except Exception:  # Redis or a local account: no Cronos identity to send
+        grant = None
+    matrix = getattr(grant, "role_matrix_id", None)
+    if matrix is None:
+        return 0
+    return int(matrix) if str(matrix).isdigit() else matrix
+
+
+async def _rescan_reason(session, document: db.Document, extraction: db.Extraction) -> Optional[str]:
+    """Why this record is being read or sent again: the "Process again" remarks
+    after its last submission, or the reason given when the file was rescanned."""
+    if document.reopened_at is not None:
+        event = (await session.execute(
+            select(db.AuditEvent).where(db.AuditEvent.document_id == document.id,
+                                        db.AuditEvent.action == "document.reopened")
+            .order_by(db.AuditEvent.seq.desc()).limit(1))).scalar()
+        if event is not None and event.reason:
+            return event.reason
+    return (extraction.reason or None) if extraction is not None else None
+
+
 async def _fresh_save(document: db.Document, extraction: db.Extraction, payload: dict[str, Any],
-                      crops: dict[str, Any]) -> tuple[dict[str, Any], list[str], dict[str, Any]]:
+                      crops: dict[str, Any], *, reasons: Optional[dict[str, str]] = None,
+                      rescan_reason: Optional[str] = None,
+                      performed_by: Any = None) -> tuple[dict[str, Any], list[str], dict[str, Any]]:
     """The save body built against what the EDC holds right now, not when the review opened."""
     import cronos
     import edc
@@ -1169,7 +1198,9 @@ async def _fresh_save(document: db.Document, extraction: db.Extraction, payload:
     except edc.EdcUnavailable as exc:
         raise HTTPException(502, str(exc)) from exc
     definition = visit_forms.build_definition(visit, cronos.local_forms())
-    body, warnings = visit_forms.build_save(definition, reviewed.get("form") or {}, crops)
+    body, warnings = visit_forms.build_save(definition, reviewed.get("form") or {}, crops,
+                                            reasons=reasons, rescan_reason=rescan_reason,
+                                            performed_by=performed_by)
     delta = body.pop("_delta", {"changes": [], "skipped": []})
     refused = edc.check_images(body["crfs"])
     if refused:
@@ -1266,7 +1297,14 @@ async def submit(document_id: str, body: SubmitRequest, request: Request) -> dic
         extraction = await esource.current_extraction(session, document.id)
         if extraction is None:
             raise HTTPException(409, "This document hasn't been read yet.")
-    save, warnings, delta = await _fresh_save(document, extraction, body.payload, body.crops)
+    # The EDC audit's Reason for change (vRemarks) and Performed By.
+    reasons = {edit["key"]: esource.reason_text(edit) or esource.AI_CORRECTION
+               for edit in body.edits or [] if edit.get("key")}
+    async with db.session() as session:
+        rescan_reason = await _rescan_reason(session, document, extraction)
+    save, warnings, delta = await _fresh_save(
+        document, extraction, body.payload, body.crops, reasons=reasons,
+        rescan_reason=rescan_reason, performed_by=await _performed_by(request))
     diff_sha = esource.canonical_sha(delta["changes"])
     if body.diff_sha and body.diff_sha != diff_sha:
         raise HTTPException(409, "The EDC changed since you checked. Review the changes again.")

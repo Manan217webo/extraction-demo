@@ -308,7 +308,9 @@ def test_rows_the_edc_lacks_are_sent_as_new_rows():
     assert [(c["table_row_number"], c["field_name"], c["value"]) for c in cells] == [
         (3, "Medication", "Aspirin"), (3, "Dose", "75 mg"), (4, "Medication", "Metformin")]
     for cell in cells:
-        assert cell["field_id"] is None and cell["new_row"] is True
+        # The EDC's model: the column's own id, a new detail record (0), the row number.
+        assert cell["field_id"] == _cell_id(crf, 1, cell["field_name"])
+        assert cell["nStudyCRFEntryDtlID"] == 0
         assert cell["nParentSectionDtlID"] == 1 and cell["field_seq"] == 4
         assert cell["field_col"] == (2 if cell["field_name"] == "Medication" else 3)
     new = [c for c in delta["changes"] if c.get("new_row")]
@@ -428,3 +430,41 @@ def test_the_edc_max_rows_caps_a_dynamic_table():
     crf["fields"][0]["vAttributes"] = json.dumps({"data-add-row": "Y"})
     assert visit_forms.build_structured_crf(crf)["section"]["group"]["max_instances"] == \
         visit_forms.DYNAMIC_MAX_ROWS
+
+
+
+# --------------------------------------------------------------------------- audit columns
+
+
+def test_reason_and_performed_by_travel_on_every_changed_field():
+    crf = _meds_crf(rows=1, values={(1, "Dose"): "500 mg"})
+    definition = visit_forms.build_definition(_visit(crf), [])
+    sid, gid, ids = _ids(definition)
+    reads = [_read(sid, gid, 1, ids["Medication"], "Crocin"),   # first entry
+             _read(sid, gid, 1, ids["Dose"], "650 mg")]         # replaces "500 mg"
+    form = mapping.build_form(definition, reads, None)
+    dose_key = form["sections"][0]["groups"][0]["instances"][0]["fields"][2]["key"]
+    body, _ = visit_forms.build_save(definition, form, {}, performed_by=4512)
+    fields = {f["field_name"]: f for f in body["crfs"][0]["fields"]}
+    assert fields["Medication"]["vRemarks"] == ""                         # first entry
+    assert fields["Dose"]["vRemarks"] == visit_forms.UPDATE_REMARK         # an update
+    assert all(f["iModifyBy"] == 4512 for f in fields.values())
+
+    body, _ = visit_forms.build_save(definition, form, {}, reasons={dose_key: "Transcription error"},
+                                     rescan_reason="Rescanned: page was cropped")
+    fields = {f["field_name"]: f for f in body["crfs"][0]["fields"]}
+    assert fields["Dose"]["vRemarks"] == "Transcription error"            # the reviewer's reason wins
+    body, _ = visit_forms.build_save(definition, form, {}, rescan_reason="Rescanned: page was cropped")
+    fields = {f["field_name"]: f for f in body["crfs"][0]["fields"]}
+    assert fields["Dose"]["vRemarks"] == "Rescanned: page was cropped"    # else the rescan's remarks
+
+
+def test_the_performed_by_key_can_be_renamed(monkeypatch):
+    monkeypatch.setenv("EDC_PERFORMED_BY_FIELD", "iPerformedBy")
+    crf = _meds_crf(rows=1)
+    definition = visit_forms.build_definition(_visit(crf), [])
+    sid, gid, ids = _ids(definition)
+    form = mapping.build_form(definition, [_read(sid, gid, 1, ids["Medication"], "Crocin")], None)
+    body, _ = visit_forms.build_save(definition, form, {}, performed_by=0)
+    field = body["crfs"][0]["fields"][0]
+    assert field["iPerformedBy"] == 0 and "iModifyBy" not in field

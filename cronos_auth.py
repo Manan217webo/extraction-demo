@@ -21,10 +21,12 @@ Duty checks fail closed: if Cronos can't answer, the action is refused.
 
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import json
 import logging
 import os
+import re
 import time
 from dataclasses import asdict, dataclass, field
 from typing import Any, Optional
@@ -200,11 +202,50 @@ class Grant:
     user_id: str
     roles: list[str] = field(default_factory=list)
     assignments: list[dict[str, Any]] = field(default_factory=list)
+    # The EDC's "Performed By": the user's iUserRoleMatrixID from the login
+    # (EDC team, December 2026). None when Cronos doesn't send one.
+    role_matrix_id: Optional[str] = None
+
+
+def _find_role_matrix(data: Any) -> Optional[str]:
+    """iUserRoleMatrixID wherever Cronos puts it: any key containing
+    'rolematrix' (case and separators ignored), at the top level or one level down."""
+    if not isinstance(data, dict):
+        return None
+    for key, value in data.items():
+        if "rolematrix" in re.sub(r"[^a-z]", "", str(key).lower()) and value not in (None, ""):
+            return str(value)
+    for value in data.values():
+        if isinstance(value, dict):
+            found = _find_role_matrix(value)
+            if found:
+                return found
+    return None
+
+
+def _token_claims(token: str) -> dict[str, Any]:
+    """The readable claims of a JWT access token (not verified: only used to
+    find the user's own role-matrix id, never to decide access)."""
+    parts = (token or "").split(".")
+    if len(parts) != 3:
+        return {}
+    try:
+        padded = parts[1] + "=" * (-len(parts[1]) % 4)
+        claims = json.loads(base64.urlsafe_b64decode(padded))
+        return claims if isinstance(claims, dict) else {}
+    except (ValueError, json.JSONDecodeError):
+        return {}
 
 
 def _grant(body: dict[str, Any], previous: Optional[Grant] = None) -> Grant:
     expires_in = int(body.get("expiresIn") or 900)
-    return Grant(access_token=str(body["accessToken"]),
+    matrix = (_find_role_matrix(body) or _find_role_matrix(_token_claims(str(body.get("accessToken") or "")))
+              or (previous.role_matrix_id if previous else None))
+    if previous is None:
+        # Names only, never values: what the login answers, for integration checks.
+        log.info("cronos login fields: %s; role matrix id %s", sorted(body.keys()),
+                 "found" if matrix else "not sent")
+    return Grant(role_matrix_id=matrix, access_token=str(body["accessToken"]),
                  refresh_token=str(body.get("refreshToken") or ""),
                  expires_at=time.time() + expires_in,
                  user_id=str(body.get("userId") or (previous.user_id if previous else "")),

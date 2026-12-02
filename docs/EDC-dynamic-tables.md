@@ -16,6 +16,30 @@ Tested live on ICR/26/005, subject 00009, visit "All Applicable"
 | Date fields | Stored as text, as sent: `UN-Jan-1990`, `UN-UNK-1990` and other partial forms are accepted. |
 | Performed By / Reason | Not visible through the API. Saves are made with the signed-in person's own Cronos token; check the EDC's audit trail for who and which reason it shows. |
 
+### Second round, after the EDC team's answer (same day)
+
+The EDC team documented the data model (`tblStudyCRFEntryDtl`): every cell of
+a column carries the column's id (`nStudyCRFSectionDtlID`, our `field_id`),
+rows differ only by `table_row_number`, and `nStudyCRFEntryDtlID = 0` marks a
+new detail record. They confirmed partial dates (`UN-Jan-1990`,
+`UN-UNK-1990`), the reason for change in **`vRemarks`** per field, and
+Performed By as the user's `iUserRoleMatrixID` (or 0).
+
+eSource now sends exactly that: `vRemarks` and Performed By (`iModifyBy`,
+renameable with `EDC_PERFORMED_BY_FIELD`) on every changed field, and new-row
+cells as `{field_id: <column id>, table_row_number: N, nStudyCRFEntryDtlID: 0}`.
+
+Retested live:
+
+| Sent | Result |
+|---|---|
+| `field_id 809, table_row_number 2, nStudyCRFEntryDtlID 0` | "Saved", but **row 1 was overwritten** |
+| `nStudyCRFSectionDtlID 809` (no `field_id`), row 2, DtlID 0 | "Saved", ignored |
+| Cronos `/api/auth/login` response | fields: accessToken, accessTokenExpiresAtUtc, assignments, expiresIn, passwordResetRequired, refreshToken, roles, statusCode, tokenType, userId — **no iUserRoleMatrixID** (none in the token either), so Performed By is sent as 0 |
+
+The database model supports rows; the JSON API in front of it does not pass
+`table_row_number` / `nStudyCRFEntryDtlID` through yet.
+
 **So `SaveVisitCRFData` cannot add a table row today.** Until the EDC team
 gives a way to, eSource reads and shows every row, saves the rows the EDC
 has, and holds the extra rows back with a warning naming them

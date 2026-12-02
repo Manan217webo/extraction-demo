@@ -442,3 +442,15 @@ def test_unsigned_cronos_submissions_are_refused_while_duties_are_enforced(crono
     sign_in(c)
     assert c.post("/api/cronos/submissions",
                   json={"form_id": "x", "payload": {}}).status_code == 410
+
+
+def test_the_role_matrix_id_is_found_in_the_login_or_its_token():
+    import cronos_auth
+    import base64 as b64
+    import json as js
+    assert cronos_auth._find_role_matrix({"accessToken": "x", "iUserRoleMatrixID": 4512}) == "4512"
+    assert cronos_auth._find_role_matrix({"user": {"userRoleMatrixId": "77"}}) == "77"
+    claims = b64.urlsafe_b64encode(js.dumps({"sub": "1", "role_matrix_id": 9}).encode()).decode().rstrip("=")
+    grant = cronos_auth._grant({"accessToken": f"h.{claims}.s", "userId": "1", "expiresIn": 900})
+    assert grant.role_matrix_id == "9"
+    assert cronos_auth._grant({"accessToken": "a.b.c", "userId": "1"}).role_matrix_id is None

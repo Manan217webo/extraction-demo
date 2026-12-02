@@ -249,13 +249,13 @@ DYNAMIC_MAX_ROWS = max(1, int(os.getenv("DYNAMIC_TABLE_MAX_ROWS") or 50))
 def new_rows_enabled() -> bool:
     """Whether rows a dynamic table doesn't have yet are sent to the EDC.
 
-    Off by default. Tested against cronosedc.dev (December 2026): a cell with
-    field_id null makes SaveVisitCRFData refuse the whole save (400); field_id
-    0 or no field_id is accepted and ignored; an existing field_id with another
-    row number overwrites row 1. So the EDC can't add a row through the API yet,
-    and sending one would lose the rest of the save. Until the EDC team confirms
-    a format, new rows are read and shown but held back, with a warning naming
-    them. EDC_NEW_ROWS=send turns on the format in docs/EDC-dynamic-tables.md."""
+    Off by default. The cells are built to the EDC team's own model (each cell
+    carries its column's field_id, table_row_number and nStudyCRFEntryDtlID 0),
+    but tested on cronosedc.dev (2 December 2026) SaveVisitCRFData still maps a
+    column's field_id to row 1 whatever row number is sent — sending a new row
+    today would OVERWRITE row 1. Until the EDC's JSON API passes
+    table_row_number through, new rows are read and shown but held back with a
+    warning naming them. Set EDC_NEW_ROWS=send once the EDC team confirms the fix."""
     return (os.getenv("EDC_NEW_ROWS") or "off").strip().lower() == "send"
 
 
@@ -716,7 +716,27 @@ def build_definition(visit: dict[str, Any],
 # --------------------------------------------------------------------------- saving
 
 
-def _save_field(field: dict[str, Any], value: str) -> dict[str, Any]:
+# The EDC's audit columns (EDC team, December 2026): the reason for change goes
+# in vRemarks on each field; "Performed By" is the user's iUserRoleMatrixID
+# from the Cronos login, or 0. The JSON key for Performed By is the TVP column
+# name iModifyBy unless EDC_PERFORMED_BY_FIELD says otherwise.
+UPDATE_REMARK = "Updated from the source document in eSource"
+
+
+def performed_by_field() -> str:
+    return (os.getenv("EDC_PERFORMED_BY_FIELD") or "iModifyBy").strip() or "iModifyBy"
+
+
+def _audit_columns(out: dict[str, Any], remark: Optional[str], performed_by: Any) -> dict[str, Any]:
+    if remark is not None:
+        out["vRemarks"] = remark
+    if performed_by is not None:
+        out[performed_by_field()] = performed_by
+    return out
+
+
+def _save_field(field: dict[str, Any], value: str, remark: Optional[str] = None,
+                performed_by: Any = None) -> dict[str, Any]:
     """One field as SaveVisitCRFData wants it.
 
     A structured deployment identifies a field by `field_id` and reads its
@@ -733,6 +753,7 @@ def _save_field(field: dict[str, Any], value: str) -> dict[str, Any]:
             out["table_row_number"] = record["table_row_number"]
         if record.get("control_type"):
             out["control_type"] = record["control_type"]
+        _audit_columns(out, remark, performed_by)
     else:
         out["fieldName"] = field["fieldName"]
         out["value"] = value
@@ -815,7 +836,10 @@ def _as_text(value: Any) -> str:
 
 
 def build_save(definition: dict[str, Any], form: dict[str, Any],
-               crops: dict[str, dict[str, Any]]) -> tuple[dict[str, Any], list[str]]:
+               crops: dict[str, dict[str, Any]], *,
+               reasons: Optional[dict[str, str]] = None,
+               rescan_reason: Optional[str] = None,
+               performed_by: Any = None) -> tuple[dict[str, Any], list[str]]:
     """The SaveVisitCRFData body for a reviewed form, and anything worth flagging.
 
     Only fields whose reviewed value differs from what the EDC already holds are
@@ -849,6 +873,7 @@ def build_save(definition: dict[str, Any], form: dict[str, Any],
         keys: dict[int, str] = {}
         labels: dict[int, Optional[str]] = {}
         new_cells: list[dict[str, Any]] = []
+        remarks: dict[int, str] = {}
         held: dict[str, set[int]] = {}  # table label → screen rows not sent
         dynamic = {g["group_id"]: bool(g.get("dynamic")) for g in section.get("groups") or []}
         group_labels = {g["group_id"]: g.get("label") for g in section.get("groups") or []}
@@ -873,21 +898,27 @@ def build_save(definition: dict[str, Any], form: dict[str, Any],
             # after the EDC's last one.
             edc_row = growth["last_row"] + (row - growth.get("edc_rows", 0))
             value = _as_text(field["value"])
-            cell = {"field_id": None,
+            # The EDC's model (EDC team, December 2026): every cell of a column
+            # carries that column's id (nStudyCRFSectionDtlID — our field_id);
+            # rows differ only by table_row_number; nStudyCRFEntryDtlID 0 means
+            # a new detail record rather than an update of row 1.
+            cell = {"field_id": slot.get("field_id"),
                     "field_name": record.get("field_name") or slot["fieldName"],
                     "value": value,
                     "table_row_number": edc_row,
+                    "nStudyCRFEntryDtlID": 0,
                     "new_row": True}
             for name in ("control_type", "field_col", "field_seq", "nParentSectionDtlID"):
                 if record.get(name) is not None:
                     cell[name] = record[name]
+            _audit_columns(cell, (reasons or {}).get(field.get("key") or key) or "", performed_by)
             new_cells.append({"cell": cell, "key": field.get("key") or key,
                               "label": field.get("label"), "row": edc_row})
             crop_key = field.get("key") or key
             crop = crops.get(crop_key)
             if crop and crop.get("base64Data"):
                 used_crops.add(crop_key)
-                images.append({"field_id": None, "field_name": cell["field_name"],
+                images.append({"field_id": cell["field_id"], "field_name": cell["field_name"],
                                "table_row_number": edc_row, "new_row": True,
                                **({"nParentSectionDtlID": cell["nParentSectionDtlID"]}
                                   if "nParentSectionDtlID" in cell else {}),
@@ -952,6 +983,11 @@ def build_save(definition: dict[str, Any], form: dict[str, Any],
             values[index] = new_value
             keys[index] = field.get("key") or key
             labels[index] = field.get("label")
+            # Reason for change, as the EDC audit shows it: the reviewer's own
+            # reason for this field; else, replacing a value the EDC already
+            # holds, the rescan's remarks; a first entry needs none.
+            given = (reasons or {}).get(field.get("key") or key)
+            remarks[index] = given or ((rescan_reason or UPDATE_REMARK) if existing else "")
             # The browser keys crops by field.key. The reconstructed address is
             # the fallback when a payload was built without keys.
             crop_key = field.get("key") or key
@@ -1054,7 +1090,8 @@ def build_save(definition: dict[str, Any], form: dict[str, Any],
             # section sequence — is layout, not data, and is not echoed back;
             # nor is the source crop, which travels in `images` alone. A
             # deployment still on bare names gets `fieldName` and `value`.
-            "fields": ([_save_field(field, values[field["index"]])
+            "fields": ([_save_field(field, values[field["index"]], remarks.get(field["index"]),
+                                    performed_by)
                         for field in meta["fields"] if field["index"] in values]
                        if structured else
                        # Without field ids the EDC can only tell same-named fields
