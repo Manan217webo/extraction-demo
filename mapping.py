@@ -102,6 +102,59 @@ TIME_FORMATS = ["%H:%M", "%H:%M:%S", "%I:%M %p", "%I:%M%p", "%H%M"]
 _NUMBER = re.compile(r"-?\d+(?:[.,]\d+)?")
 
 
+# ------------------------------------------------------------- partial dates
+#
+# A site often knows only part of a date ("on Crocin since 1990"). The usual
+# CRF convention, used here: UN for an unknown day, UNK for an unknown month,
+# so "UN-Jan-1990" or "UN-UNK-1990". The Cronos EDC stores date fields as text
+# and takes these as written (checked on cronosedc.dev, December 2026). The
+# year must be known, and a known day with an unknown month is not a date.
+_UNKNOWN = {"un", "uk", "unk", "nk", "xx", "x", "-", "--", "?", "??", "na"}
+# A part is a word, one or two digits, or dashes/question marks standing for
+# "unknown"; parts are separated by spaces, slashes, dots or dashes.
+_PART = r"(?:-{1,2}|\?{1,2}|[A-Za-z]{1,9}|\d{1,2})"
+_PARTIAL = re.compile(
+    rf"^(?:(?P<a>{_PART})[\s/.\-]+)?"
+    rf"(?:(?P<b>{_PART})[\s/.\-]+)?"
+    r"(?P<y>\d{4})$")
+
+
+def _month(token: str) -> Optional[int]:
+    token = token.strip().lower()
+    if token.isdigit():
+        number = int(token)
+        return number if 1 <= number <= 12 else None
+    return _MONTH_NUM.get(token[:3]) if len(token) >= 3 else None
+
+
+def partial_date(text: Any) -> Optional[str]:
+    """A date with an unknown day (and maybe month) in the UN/UNK form, or None
+    when the text isn't one. Full dates are left to parse_date."""
+    raw = re.sub(r"\s+", " ", str(text or "").strip())
+    match = _PARTIAL.match(raw.replace("_", "-"))
+    if not match:
+        return None
+    year = int(match.group("y"))
+    if not 1850 <= year <= 2200:
+        return None
+    first, second = match.group("a"), match.group("b")
+    if first is not None and second is None:
+        # Two parts: a month (or an unknown) and the year — "Jan 1990", "UNK-1990".
+        day, month = None, first
+    else:
+        day, month = first, second
+    day_unknown = day is None or day.strip().lower() in _UNKNOWN
+    month_unknown = month is None or month.strip().lower() in _UNKNOWN
+    if not day_unknown:
+        return None  # a known day: a full date, or not a date at all
+    if month_unknown:
+        return f"UN-UNK-{year}"
+    number = _month(month)
+    if number is None:
+        return None
+    return f"UN-{_MONTHS_EN[number - 1]}-{year}"
+
+
 def parse_date(text: str) -> Optional[datetime]:
     """Read a date written in any of the forms the page or the model use."""
     raw = str(text or "").strip()
@@ -194,6 +247,9 @@ def _coerce(value: Any, field: dict[str, Any]) -> tuple[Any, list[str]]:
         parsed = parse_date(text)
         if parsed:
             return format_date(parsed), issues
+        partial = partial_date(text)
+        if partial:
+            return partial, ["partial_date"]
         return text, ["unrecognised_date"]
 
     if kind == "time":

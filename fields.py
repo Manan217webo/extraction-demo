@@ -250,6 +250,9 @@ Rules:
   "[ ] CS [ ] NCS", so the tick can be checked.
 - Dates: return `dd-mmm-yyyy` (e.g. `30-Aug-2026`). If the source is ambiguous (e.g. 03/04/2025)
   keep the value but drop confidence below 0.6.
+- Partial dates: when the page gives only part of a date (UN, UK, UNK, NK, -- or a blank
+  for the day or month, or just a month and year), write `UN` for an unknown day and `UNK`
+  for an unknown month — e.g. `UN-Jan-1990`, `UN-UNK-1990`. Never invent the missing part.
 - Times: return 24-hour `HH:MM`.
 - Numbers: digits only, no units. Record the unit only where a unit field exists.
 - Where a field lists allowed options, return one of those options exactly.

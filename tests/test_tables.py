@@ -16,8 +16,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+import pytest  # noqa: E402
+
 import mapping  # noqa: E402
 import visit_forms  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def send_new_rows(monkeypatch):
+    """Most tests here describe sending new rows (EDC_NEW_ROWS=send); the
+    default, holding them back, has its own tests at the end."""
+    monkeypatch.setenv("EDC_NEW_ROWS", "send")
 
 
 def _cell(fid, name, row, col, control="text", value="", seq=4):
@@ -375,3 +384,47 @@ def test_the_cronos_add_row_flag_makes_a_table_dynamic():
     assert visit_forms.build_structured_crf(crf)["section"]["group"]["dynamic"]
     table["vAttributes"] = json.dumps({"control_name": "Table", "data-add-row": "N"})
     assert not visit_forms.build_structured_crf(crf)["section"]["group"]["dynamic"]
+
+
+
+# --------------------------------------------------------------------------- the live EDC today
+
+
+def test_by_default_new_rows_are_held_back_and_the_rest_is_still_sent(monkeypatch):
+    """cronosedc.dev refuses a whole save that carries a field_id-null cell, so
+    until it can add rows they are not sent — and the reviewer is told which."""
+    monkeypatch.delenv("EDC_NEW_ROWS", raising=False)
+    crf = _meds_crf(rows=1)
+    definition = visit_forms.build_definition(_visit(crf), [])
+    sid, gid, ids = _ids(definition)
+    reads = [_read(sid, gid, 1, ids["Medication"], "Crocin"),
+             _read(sid, gid, 2, ids["Medication"], "Dolo"),
+             _read(sid, gid, 3, ids["Medication"], "Paracetamol")]
+    form = mapping.build_form(definition, reads, None)
+    assert len(form["sections"][0]["groups"][0]["instances"]) == 3  # all shown for review
+    sent, warnings = _save(definition, form)
+    assert sent == {_cell_id(crf, 1, "Medication"): "Crocin"}
+    cells, delta = _new_cells(definition, form)
+    assert cells == [] and not [c for c in delta["changes"] if c.get("new_row")]
+    assert any("Rows 2, 3 of “Concomitant medications” on CONMEDS were not sent" in w
+               for w in warnings)
+
+
+def test_no_save_body_ever_carries_a_null_field_id(monkeypatch):
+    monkeypatch.delenv("EDC_NEW_ROWS", raising=False)
+    crf = _meds_crf(rows=1)
+    definition = visit_forms.build_definition(_visit(crf), [])
+    sid, gid, ids = _ids(definition)
+    form = mapping.build_form(definition, [_read(sid, gid, n, ids["Dose"], f"{n} mg")
+                                           for n in (1, 2, 3, 4)], None)
+    body, _ = visit_forms.build_save(definition, form, {})
+    assert all(f.get("field_id") is not None for c in body["crfs"] for f in c["fields"])
+
+
+def test_the_edc_max_rows_caps_a_dynamic_table():
+    crf = _meds_crf(rows=1)
+    crf["fields"][0]["vAttributes"] = json.dumps({"data-add-row": "Y", "maxrows": "5"})
+    assert visit_forms.build_structured_crf(crf)["section"]["group"]["max_instances"] == 5
+    crf["fields"][0]["vAttributes"] = json.dumps({"data-add-row": "Y"})
+    assert visit_forms.build_structured_crf(crf)["section"]["group"]["max_instances"] == \
+        visit_forms.DYNAMIC_MAX_ROWS

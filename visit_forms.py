@@ -246,6 +246,19 @@ def is_structured(crf: dict[str, Any]) -> bool:
 DYNAMIC_MAX_ROWS = max(1, int(os.getenv("DYNAMIC_TABLE_MAX_ROWS") or 50))
 
 
+def new_rows_enabled() -> bool:
+    """Whether rows a dynamic table doesn't have yet are sent to the EDC.
+
+    Off by default. Tested against cronosedc.dev (December 2026): a cell with
+    field_id null makes SaveVisitCRFData refuse the whole save (400); field_id
+    0 or no field_id is accepted and ignored; an existing field_id with another
+    row number overwrites row 1. So the EDC can't add a row through the API yet,
+    and sending one would lose the rest of the save. Until the EDC team confirms
+    a format, new rows are read and shown but held back, with a warning naming
+    them. EDC_NEW_ROWS=send turns on the format in docs/EDC-dynamic-tables.md."""
+    return (os.getenv("EDC_NEW_ROWS") or "off").strip().lower() == "send"
+
+
 def _flag(value: Any) -> Optional[bool]:
     if isinstance(value, bool):
         return value
@@ -496,7 +509,10 @@ def _structured_group(container: dict[str, Any], cells: list[dict[str, Any]],
         "row_label": container.get("field_name") or "Row",
         # A dynamic table is read for as many rows as the page has; a fixed one
         # for the rows the EDC holds.
-        "max_instances": DYNAMIC_MAX_ROWS if dynamic else (len(rows) or 1),
+        # The EDC's own "Max Rows" (vAttributes maxrows) caps a dynamic table.
+        "max_instances": (min(DYNAMIC_MAX_ROWS, max(len(rows), _int(attributes.get("maxrows")
+                                                                     or attributes.get("max_rows")) or DYNAMIC_MAX_ROWS))
+                          if dynamic else (len(rows) or 1)),
         "edc_rows": len(rows),
         "dynamic": dynamic,
         "declared_rows": _int(attributes.get("rows")),
@@ -833,7 +849,9 @@ def build_save(definition: dict[str, Any], form: dict[str, Any],
         keys: dict[int, str] = {}
         labels: dict[int, Optional[str]] = {}
         new_cells: list[dict[str, Any]] = []
+        held: dict[str, set[int]] = {}  # table label → screen rows not sent
         dynamic = {g["group_id"]: bool(g.get("dynamic")) for g in section.get("groups") or []}
+        group_labels = {g["group_id"]: g.get("label") for g in section.get("groups") or []}
 
         def add_new_cell(field: dict[str, Any], key: str, row: int,
                          growth: dict[str, Any], template_index: int) -> None:
@@ -842,6 +860,9 @@ def build_save(definition: dict[str, Any], form: dict[str, Any],
             field_id, the EDC row number it should get, and new_row: true."""
             if field.get("value") in (None, ""):
                 return  # an empty cell of a new row is not sent
+            if not new_rows_enabled():
+                held.setdefault(growth.get("label") or "table", set()).add(row)
+                return
             if set(field.get("issues") or []) & BLOCKING_ISSUES:
                 warnings.append(f"“{field['label']}” in new row {row} reads {field['value']!r}, "
                                 "which this field cannot hold. It was not sent.")
@@ -889,8 +910,10 @@ def build_save(definition: dict[str, Any], form: dict[str, Any],
                 elif row is not None and not row_exists and growth and template is not None \
                         and dynamic.get(group_id or ""):
                     # A dynamic table row the EDC hasn't got yet: sent as a new
-                    # row, built from the column's template cell.
-                    add_new_cell(field, key, row, growth, template)
+                    # row, built from the column's template cell (or held back
+                    # while the EDC can't take one; see new_rows_enabled).
+                    add_new_cell(field, key, row, {**growth, "label": group_labels.get(group_id)},
+                                 template)
                 elif field.get("value") is not None and row is not None \
                         and not field.get("row_name") and not row_exists:
                     # A whole row the EDC holds no cells for, in a table that
@@ -965,6 +988,15 @@ def build_save(definition: dict[str, Any], form: dict[str, Any],
                     place(field, key,
                           f"{section['section_id']}|{group['group_id']}|{row}|{field['field_id']}",
                           row, group["group_id"])
+
+        for label, rows_held in held.items():
+            listed = ", ".join(str(n) for n in sorted(rows_held))
+            many = len(rows_held) > 1
+            warnings.append(
+                f"Row{'s' if many else ''} {listed} of “{label}” on {meta['crfName']} "
+                f"{'were' if many else 'was'} not sent: the EDC can't add table rows "
+                f"through its API yet. Enter {'them' if many else 'it'} in the EDC by hand; "
+                f"the rows it already has were sent as usual.")
 
         for name, indices in repeated_names(meta).items():
             written = [index for index in indices if values.get(index)]

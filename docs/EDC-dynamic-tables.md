@@ -1,9 +1,30 @@
 # Dynamic tables — what eSource assumes from the EDC
 
-Status: **assumed, not yet confirmed by the EDC team** (December 2026).
-eSource is built and tested against these assumptions. If the EDC behaves
-differently, only `visit_forms.py` (`is_dynamic_table`, `build_save` →
-`add_new_cell`) needs to change.
+## Verified against cronosedc.dev (2 December 2026)
+
+Tested live on ICR/26/005, subject 00009, visit "All Applicable"
+(concomitant medications), signed in as a Cronos user.
+
+| Question | What the EDC does |
+|---|---|
+| How a dynamic table is marked | `vAttributes` `"data-add-row": "Y"` (the EDC's screens call it "Table Type: Dynamic"); `"maxrows"` is its "Max Rows". eSource reads both. |
+| Row numbers | An untouched template row is `table_row_number: 0`; once saved it becomes `1`. |
+| Existing-row cells by `field_id` | Saved correctly (all 14 columns, checkbox included). |
+| New-row cell with `field_id: null` | **The whole save is refused** (`400`, redirect to `/api/400.html`). |
+| New-row cell with `field_id: 0` or no `field_id` | Accepted ("Saved"), but nothing is created. |
+| Existing `field_id` with `table_row_number` / `field_row` / `tableRowNumber` / `rowNumber` = 2 | **Overwrites row 1** — the row number is ignored. |
+| Date fields | Stored as text, as sent: `UN-Jan-1990`, `UN-UNK-1990` and other partial forms are accepted. |
+| Performed By / Reason | Not visible through the API. Saves are made with the signed-in person's own Cronos token; check the EDC's audit trail for who and which reason it shows. |
+
+**So `SaveVisitCRFData` cannot add a table row today.** Until the EDC team
+gives a way to, eSource reads and shows every row, saves the rows the EDC
+has, and holds the extra rows back with a warning naming them
+(`EDC_NEW_ROWS=off`, the default). Setting `EDC_NEW_ROWS=send` sends them in
+the format below, which is what we propose to the EDC team.
+
+---
+
+The rest of this document is the proposed contract.
 
 ## The problem
 

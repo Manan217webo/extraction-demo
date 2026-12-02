@@ -479,6 +479,7 @@ const ISSUE_TEXT = {
   not_located_on_page: "not located on the page",
   not_a_number: "not a number",
   unrecognised_date: "date format unclear",
+  partial_date: "partial date — day or month unknown",
   unrecognised_time: "time format unclear",
   not_an_allowed_option: "outside the allowed options",
   option_matched_loosely: "option matched loosely",

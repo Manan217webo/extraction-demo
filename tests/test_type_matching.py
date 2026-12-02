@@ -154,3 +154,32 @@ def test_a_reviewer_typing_a_decimal_pulse_still_sees_the_flag():
     pulse.update(value="72.5", status="edited")
     mapping.revalidate(payload)
     assert "decimal_not_allowed" in pulse["issues"] and pulse["confidence"] is None
+
+
+# --------------------------------------------------------------------------- partial dates
+
+
+@pytest.mark.parametrize("written,stored", [
+    ("UN-Jan-1990", "UN-Jan-1990"), ("UNK-JAN-1990", "UN-Jan-1990"), ("UK/Jan/1990", "UN-Jan-1990"),
+    ("--/01/1990", "UN-Jan-1990"), ("--Jan-1990", "UN-Jan-1990"), ("Jan 1990", "UN-Jan-1990"),
+    ("01/1990", "UN-Jan-1990"), ("?? Mar 2019", "UN-Mar-2019"),
+    ("1990", "UN-UNK-1990"), ("UNK-UNK-1990", "UN-UNK-1990"), ("UN UNK 1990", "UN-UNK-1990"),
+])
+def test_a_partial_date_is_accepted_in_the_un_unk_form(written, stored):
+    assert mapping._coerce(written, {"type": "date"}) == (stored, ["partial_date"])
+
+
+@pytest.mark.parametrize("written", ["15/UNK/1990", "Jan", "UN-Foo-1990", "15 Jan", "13/1990"])
+def test_what_is_not_a_partial_date_stays_unrecognised(written):
+    assert mapping._coerce(written, {"type": "date"})[1] == ["unrecognised_date"]
+
+
+def test_a_partial_date_does_not_block_the_save_or_lose_confidence():
+    import visit_forms
+    assert "partial_date" not in visit_forms.BLOCKING_ISSUES
+    assert "partial_date" not in mapping.TYPE_ISSUES
+    assert mapping.cap_for_type(0.9, ["partial_date"]) == 0.9
+
+
+def test_a_full_date_is_still_a_full_date():
+    assert mapping._coerce("15-Jan-1990", {"type": "date"}) == ("15-Jan-1990", [])
