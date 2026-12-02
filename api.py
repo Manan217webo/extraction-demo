@@ -1584,6 +1584,52 @@ async def audit_delivery_retry(request: Request) -> dict[str, Any]:
     return {"requeued": await edc_audit.retry_failed()}
 
 
+# --------------------------------------------------------------------------- EDC inspect
+
+
+@router.get("/admin/edc/visit")
+async def edc_visit_raw(request: Request, protocol: str, screening: str,
+                        visit: str) -> dict[str, Any]:
+    """The EDC's own answer for one subject visit (GetVisitCRFData), read as the
+    signed-in person, plus a summary of the keys and attributes it uses. For
+    checking what the EDC sends — table flags, field attributes, audit columns —
+    when its behaviour changes. Read-only."""
+    import edc
+
+    await writer(request)
+    try:
+        data = await edc.get_visit(protocol, screening, visit)
+    except edc.EdcUnavailable as exc:
+        raise HTTPException(502, str(exc)) from exc
+    field_keys: dict[str, int] = {}
+    attribute_keys: dict[str, dict[str, Any]] = {}
+    tables = []
+    for crf in data.get("crfs") or []:
+        for field in crf.get("fields") or []:
+            for key in field:
+                field_keys[key] = field_keys.get(key, 0) + 1
+            raw = field.get("vAttributes")
+            try:
+                attributes = json.loads(raw) if isinstance(raw, str) and raw.strip() else (raw or {})
+            except ValueError:
+                attributes = {"_unparsed": raw}
+            control = str(field.get("control_type") or "")
+            for key, value in (attributes.items() if isinstance(attributes, dict) else []):
+                seen = attribute_keys.setdefault(f"{control}.{key}", {"count": 0, "example": value})
+                seen["count"] += 1
+            if control.lower() == "table" or "table" in control.lower():
+                tables.append({"crf": crf.get("crfName"), "field_id": field.get("field_id"),
+                               "field_name": field.get("field_name"), "control_type": control,
+                               "vAttributes": attributes,
+                               "other_keys": {k: v for k, v in field.items()
+                                              if k not in ("vAttributes", "value")}})
+    return {"summary": {"top_level_keys": sorted(data.keys()),
+                        "crf_keys": sorted({k for c in data.get("crfs") or [] for k in c}),
+                        "field_keys": field_keys, "attribute_keys": attribute_keys,
+                        "tables": tables},
+            "raw": data}
+
+
 # --------------------------------------------------------------------------- EDC pull
 
 

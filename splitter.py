@@ -39,8 +39,11 @@ CONCURRENCY = max(1, int(os.getenv("SPLIT_CONCURRENCY") or 4))
 BLANK_INK = 0.004
 
 # Visit text that names no visit: forms kept for the whole study, not per visit.
+# "All Applicable" is NOT here: the EDC has a visit by that name (concomitant
+# medications, adverse events…), so a page headed "All Applicable" is read as
+# that visit.
 _NOT_A_VISIT = re.compile(
-    r"^(all\s+applicable|as\s+applicable|applicable\s+to\s+all|all\s+visits?|any\s+visit|"
+    r"^(all\s+visits?|any\s+visit|"
     r"not\s+applicable|n/?a|common(\s+forms?)?|logs?|study\s+level|throughout(\s+the\s+study)?)\b",
     re.I)
 

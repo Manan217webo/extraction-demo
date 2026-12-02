@@ -153,3 +153,14 @@ def test_token_prices_from_env(monkeypatch):
     assert usage_report.prices() == {"m": {"input": 1.0, "output": 2.0}}
     monkeypatch.setenv("TOKEN_PRICES", "not json")
     assert usage_report.prices() == {}
+
+
+@pytest.mark.parametrize("label,value,flagged", [
+    ("Start Date (DD MMM YYYY)", "15-Jan-1990", False),   # a medication taken for years
+    ("End Date/(DD MMM YYYY)", "20-Feb-2000", False),
+    ("Date of onset", "01-Jan-1915", True),                # older than anyone alive
+    ("Visit date", "15-Jan-1990", True),                   # a visit can't be that old
+])
+def test_history_dates_may_be_old_visit_dates_may_not(label, value, flagged):
+    field = _checked(label, value)
+    assert ("date_too_old" in field.get("issues", [])) is flagged

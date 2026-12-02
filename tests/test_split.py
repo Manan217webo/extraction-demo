@@ -73,7 +73,8 @@ def scan_pdf(n: int) -> bytes:
 V1 = "Visit 1 Screening Period: Week -2 to Week-1"
 V2 = "Visit 2 Enrolment/ Baseline Visit (Week 0/ Day 1)"
 V3 = "Visit 3 On Treatment Visits: Week 2 (Day 15 ±2)"
-ALL = "Visit All Applicable"
+ALL = "Visit All Applicable"   # a visit in the EDC
+LOGS = "Visit Logs"            # a study-wide form: not a visit
 
 
 def read(page, label, **kw):
@@ -108,7 +109,11 @@ def test_schedule_table_is_not_a_visit_header():
 def test_visit_keys_and_edc_names():
     assert splitter.visit_key(V1) == splitter.visit_key("Visit 1 Screening and Washout visit") == "visit 1"
     assert splitter.visit_key("Unscheduled Visit") == splitter.visit_key("Visit Unscheduled Visit")
-    assert splitter.visit_key("All Applicable") is None and splitter.is_not_a_visit(ALL)
+    # "All Applicable" is a visit in the EDC (concomitant medications and the like).
+    assert splitter.visit_key("All Applicable") == "all applicable"
+    assert not splitter.is_not_a_visit(ALL)
+    assert splitter.edc_names(ALL) == [ALL, "All Applicable"]
+    assert splitter.is_not_a_visit("Visit Logs") and splitter.visit_key("N/A") is None
     assert splitter.edc_names(V3) == [V3, "Visit 3"]
     assert splitter.edc_names("Visit 3") == ["Visit 3"]
 
@@ -126,9 +131,10 @@ def test_whole_crf_groups_into_visits_and_sets_aside_the_rest():
             r.source = "text"
     plan = splitter.plan(reads)
     assert [(s["label"], s["pages"]) for s in plan["segments"]] == [
-        (V1, [3, 4]), (V2, [5, 6, 7]), (V3, [8]), ("Unscheduled Visit", [9])]
+        (V1, [3, 4]), (V2, [5, 6, 7]), (V3, [8]), ("Unscheduled Visit", [9]),
+        ("All Applicable", [10, 11])]
     assert [(i["page"], i["reason"]) for i in plan["ignored"]] == [
-        (1, "no_visit_header"), (2, "no_visit_header"), (10, "not_a_visit"), (11, "not_a_visit")]
+        (1, "no_visit_header"), (2, "no_visit_header")]
     assert plan["protocol"]["value"] == "ICR/26/005" and plan["screening"]["value"] == "03013"
     assert plan["issues"] == []
 
@@ -172,7 +178,7 @@ def test_one_visit_with_two_dates_is_flagged():
 
 def test_reviewer_edits_move_rename_add_and_untick():
     plan = splitter.with_fingerprints(splitter.plan(
-        [read(1, V1), read(2, V1), read(3, V2), read(4, V2), read(5, ALL)]))
+        [read(1, V1), read(2, V1), read(3, V2), read(4, V2), read(5, LOGS)]))
     s1, s2 = (s["id"] for s in plan["segments"])
     edited = splitter.apply_edits(plan, {
         "assign": {"2": s2, "5": "n1", "4": "ignore"},
@@ -216,7 +222,7 @@ def test_what_happens_next():
     unread = splitter.plan([read(1, None), read(2, None)])
     assert splits.decide(unread, 30) == "whole"
     assert splits.decide(unread, 1) == "review"  # too long to read blind as one visit
-    only_logs = splitter.plan([read(1, ALL), read(2, ALL)])
+    only_logs = splitter.plan([read(1, LOGS), read(2, LOGS)])
     assert splits.decide(only_logs, 30) == "review"
     one["segments"][0]["prior"] = {"document_id": "x"}
     assert splits.decide(one, 30) == "review"  # read before: a person decides
@@ -332,7 +338,7 @@ def test_upload_of_a_whole_crf_waits_for_the_split_and_confirming_queues_each_vi
     from sqlalchemy import select
 
     _ai_forbidden(monkeypatch)
-    pdf = crf_pdf(["", V1, V1, V2, V2, V2, V3, ALL, None], screening="[__][__]")
+    pdf = crf_pdf(["", V1, V1, V2, V2, V2, V3, LOGS, None], screening="[__][__]")
     c = signed_in("jsmith")
     up = c.post("/api/documents", files={"file": ("CRF.pdf", pdf, "application/pdf")})
     assert up.status_code == 200, up.text
@@ -506,3 +512,14 @@ def test_unreadable_and_protected_files_are_refused_with_a_reason(world, monkeyp
     c = signed_in("jsmith")
     bad = c.post("/api/documents", files={"file": ("x.pdf", b"%PDF-1.4 nonsense", "application/pdf")})
     assert bad.status_code == 400 and "PDF" in bad.json()["detail"]
+
+
+def test_an_all_applicable_page_is_read_as_that_visit():
+    """The EDC keeps concomitant medications and the like under a visit named
+    "All Applicable"; a page headed that way is that visit."""
+    reads = [splitter.read_text_header(1, "Protocol No. ICR/26/005 Screening No.: 00009\n"
+                                          "Visit All Applicable")]
+    plan = splitter.plan(reads)
+    assert [s["label"] for s in plan["segments"]] == ["All Applicable"]
+    assert plan["ignored"] == []
+    assert "All Applicable" in splitter.edc_names(plan["segments"][0]["label"])

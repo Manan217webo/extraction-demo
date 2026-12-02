@@ -240,7 +240,8 @@ def is_structured(crf: dict[str, Any]) -> bool:
 # — no printed row names in its first column. A table whose rows are named
 # ("Pulse rate", "Temperature") is a fixed list of questions and never grows.
 # vAttributes can decide either way: "dynamic": true/false (or "allow_add_rows"),
-# or "control_name": "Dynamic Table".
+# or "control_name": "Dynamic Table". The Cronos EDC sends "data-add-row": "Y"
+# (verified against cronosedc.dev, December 2026).
 
 DYNAMIC_MAX_ROWS = max(1, int(os.getenv("DYNAMIC_TABLE_MAX_ROWS") or 50))
 
@@ -256,7 +257,8 @@ def _flag(value: Any) -> Optional[bool]:
 
 
 def is_dynamic_table(attributes: dict[str, Any], rows_are_named: bool) -> bool:
-    for key in ("dynamic", "allow_add_rows", "allowAddRows", "isDynamic"):
+    # "data-add-row": "Y" is what the Cronos EDC sends on a table that grows.
+    for key in ("data-add-row", "dynamic", "allow_add_rows", "allowAddRows", "isDynamic"):
         decided = _flag(attributes.get(key))
         if decided is not None:
             return decided

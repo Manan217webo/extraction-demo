@@ -364,3 +364,14 @@ def test_the_sample_edc_creates_the_new_rows(tmp_path):
     row2 = [f for f in saved if f.get("table_row_number") == 2]
     assert [(f["field_name"], f["value"]) for f in row2] == [("Medication", "Aspirin")]
     assert row2[0]["field_id"] not in {f["field_id"] for f in crf["fields"]}
+
+
+def test_the_cronos_add_row_flag_makes_a_table_dynamic():
+    """What cronosedc.dev sends on the concomitant medications table."""
+    crf = _meds_crf(rows=1)
+    table = crf["fields"][0]
+    table["vAttributes"] = json.dumps({"control_name": "Table", "data-add-row": "Y",
+                                       "columns": "3", "rows": 1})
+    assert visit_forms.build_structured_crf(crf)["section"]["group"]["dynamic"]
+    table["vAttributes"] = json.dumps({"control_name": "Table", "data-add-row": "N"})
+    assert not visit_forms.build_structured_crf(crf)["section"]["group"]["dynamic"]

@@ -49,6 +49,10 @@ _OLDEST = datetime(2000, 1, 1)
 # misread year, so the value is flagged and its confidence capped.
 MAX_AGE_YEARS = 100
 _BIRTH = re.compile(r"(birth|brth|\bdob\b|\bd\.o\.b\b)", re.I)
+# Dates of things that started before the study (a medication taken since
+# 1990, a diagnosis years ago) are history, not visit dates: they may go back
+# as far as a date of birth.
+_HISTORY_DATE = re.compile(r"\b(start|onset|diagnos\w*|stop|end|since|first|began)\b", re.I)
 _AGE = re.compile(r"^\s*(participant\s+|subject\s+|patient\s+)?age\b(?!.*\b(month|week|day)s?\b)",
                   re.I)
 
@@ -206,6 +210,9 @@ def _check_dates(fields: list[dict[str, Any]], today: datetime) -> None:
         elif _is_birth_date(field):
             if age_on(when, today) > MAX_AGE_YEARS:
                 _flag(field, "age_over_limit")
+        elif _HISTORY_DATE.search(str(field.get("label") or "")):
+            if age_on(when, today) > MAX_AGE_YEARS:
+                _flag(field, "date_too_old")
         elif when < _OLDEST:
             _flag(field, "date_too_old")
 
