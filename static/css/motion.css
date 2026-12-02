@@ -106,6 +106,7 @@ input[type="checkbox"]:checked, input[type="radio"]:checked,
 .login-overlay:not(.hidden) .login-aside > :nth-child(2) { animation-delay: 140ms; }
 .login-overlay:not(.hidden) .login-aside > :nth-child(3) { animation-delay: 200ms; }
 .login-overlay:not(.hidden) .login-aside > :nth-child(4) { animation-delay: 260ms; }
+.login-overlay:not(.hidden) .login-aside > :nth-child(n+5) { animation-delay: 320ms; }
 
 /* Page head, then content. */
 .wh-view.is-entering .wh-page-head { animation: m-rise var(--m-slow) var(--m-ease) both; }

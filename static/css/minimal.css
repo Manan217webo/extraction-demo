@@ -1,10 +1,15 @@
-/* Webo Healthtech eSource — minimal theme.
+/* Webo Healthtech eSource — brand theme.
 
    Loaded last, after every other stylesheet. It re-points the design tokens
-   the app already uses (styles.css, shell.css, review.css) at a quiet, warm
-   neutral palette — off-white paper, near-black ink, one violet accent, status
-   shown as a small dot — and flattens the components that drew attention to
-   themselves (gradients, heavy weights, uppercase eyebrows, coloured pills).
+   the app already uses (styles.css, shell.css, review.css) at the Webo
+   Healthtech brand palette — white and pale-neutral grounds, Ink (#1D1D1F)
+   text, one Webo Blue (#0071E3) accent, Surface (#E8F2FF) for quiet brand
+   tints, status shown as a small dot — and flattens the components that drew
+   attention to themselves (gradients, heavy weights, uppercase eyebrows,
+   coloured pills). Type is Poppins.
+
+   The raw ramp keeps its historic --m-* names (--m-violet is the accent,
+   now Webo Blue) so every rule below and in motion.css keeps working.
 
    Nothing here changes layout behaviour or what any control does: it is
    colour, type, radius, border and shadow only, so every screen keeps its
@@ -18,30 +23,30 @@
 :root,
 html[data-theme="dark"],
 :root[data-theme="dark"] {
-  /* Neutral ramp */
-  --m-paper: #f6f6f4;        /* page */
-  --m-panel: #fcfcfb;        /* sidebar, cards, panes */
+  /* Neutral ramp (brand kit greys) */
+  --m-paper: #f5f5f7;        /* page */
+  --m-panel: #ffffff;        /* sidebar, cards, panes */
   --m-field: #ffffff;        /* inputs, secondary buttons */
-  --m-hover: #f0efeb;
-  --m-active: #ebeae6;
-  --m-ink: #1a1a19;
-  --m-ink-2: #4a4945;
-  --m-muted: #76756f;
-  --m-faint: #8c8b85;
-  --m-line: #e7e6e2;
-  --m-line-soft: #ebeae6;
-  --m-line-field: #dedcd6;
-  --m-violet: oklch(0.5 0.17 285);
-  --m-violet-ink: oklch(0.45 0.17 285);
-  --m-green: oklch(0.62 0.13 155);
-  --m-amber: oklch(0.72 0.14 70);
-  --m-red: oklch(0.58 0.17 25);
-  --m-grey: #c9c8c2;
+  --m-hover: #f0f0f3;
+  --m-active: #e8f2ff;       /* brand Surface: selected nav, selected rows */
+  --m-ink: #1d1d1f;          /* brand Ink */
+  --m-ink-2: #3a3a3c;
+  --m-muted: #636366;        /* 6.0:1 on white — safe for small text */
+  --m-faint: #636366;        /* #8e8e93 is only 3.3:1, so not used for text */
+  --m-line: #e5e5ea;
+  --m-line-soft: #ededf0;
+  --m-line-field: #d2d2d7;
+  --m-violet: #0071e3;       /* Webo Blue (accent; name kept for compatibility) */
+  --m-violet-ink: #0066cc;   /* accent as text on light grounds */
+  --m-green: #24a148;
+  --m-amber: #f5a524;
+  --m-red: #e5484d;
+  --m-grey: #aeaeb2;
 
   /* shell.css */
   --bg: var(--m-paper);
   --surface: var(--m-panel);
-  --surface-2: #f6f6f3;
+  --surface-2: #f9f9fb;
   --surface-3: var(--m-hover);
   --text: var(--m-ink);
   --text-2: var(--m-ink-2);
@@ -50,34 +55,34 @@ html[data-theme="dark"],
   --border-2: var(--m-line-field);
   --accent: var(--m-violet);
   --accent-ink: var(--m-violet-ink);
-  --accent-soft: oklch(0.5 0.17 285 / 0.07);
-  --accent-line: oklch(0.5 0.17 285 / 0.28);
+  --accent-soft: rgba(0, 113, 227, 0.09);
+  --accent-line: rgba(0, 113, 227, 0.32);
   --focus-ring: var(--m-violet);
-  --ring: 0 0 0 3px rgba(26, 26, 25, 0.07);
-  --primary-bg: var(--m-ink);
-  --primary-bg-hover: #33322f;
+  --ring: 0 0 0 3px rgba(0, 113, 227, 0.16);
+  --primary-bg: var(--m-violet);
+  --primary-bg-hover: #0062c4;
   --primary-text: #ffffff;
   --inverse-bg: var(--m-ink);
-  --inverse-text: #f3f2ee;
+  --inverse-text: #ffffff;
 
-  --success: var(--m-green); --success-ink: oklch(0.44 0.1 155);
-  --success-bg: oklch(0.97 0.02 155); --success-line: oklch(0.88 0.05 155);
-  --warn: var(--m-amber); --warn-ink: oklch(0.48 0.1 65);
-  --warn-bg: oklch(0.975 0.025 80); --warn-line: oklch(0.88 0.06 75);
-  --danger: var(--m-red); --danger-ink: oklch(0.5 0.17 25);
-  --danger-bg: oklch(0.975 0.015 25); --danger-line: oklch(0.88 0.05 25);
+  --success: var(--m-green); --success-ink: #16772f;
+  --success-bg: #eaf7ee; --success-line: #bfe5cb;
+  --warn: var(--m-amber); --warn-ink: #8a5300;
+  --warn-bg: #fff5dc; --warn-line: #f6dca0;
+  --danger: var(--m-red); --danger-ink: #c4252c;
+  --danger-bg: #fdeded; --danger-line: #f5c4c4;
   --info: var(--m-violet); --info-ink: var(--m-violet-ink);
-  --info-bg: oklch(0.5 0.17 285 / 0.06); --info-line: oklch(0.5 0.17 285 / 0.22);
-  --neutral: var(--m-grey); --neutral-ink: #5e5d58; --neutral-bg: var(--m-hover); --neutral-line: var(--m-line-field);
+  --info-bg: #e8f2ff; --info-line: #b8d6f7;
+  --neutral: var(--m-grey); --neutral-ink: #48484a; --neutral-bg: var(--m-hover); --neutral-line: var(--m-line-field);
   --brand: var(--m-violet); --brand-ink: var(--m-violet-ink);
-  --brand-bg: oklch(0.5 0.17 285 / 0.07); --brand-line: oklch(0.5 0.17 285 / 0.24);
+  --brand-bg: #e8f2ff; --brand-line: #b8d6f7;
 
   --e1: 0 0 0 rgba(0, 0, 0, 0);
-  --e2: 0 1px 2px rgba(20, 20, 15, 0.05), 0 8px 24px rgba(20, 20, 15, 0.06);
-  --e3: 0 24px 64px rgba(20, 20, 15, 0.16), 0 2px 8px rgba(20, 20, 15, 0.06);
-  --sk-a: #efeeea;
-  --sk-b: #f7f7f5;
-  --scrim: rgba(26, 26, 25, 0.32);
+  --e2: 0 1px 2px rgba(29, 29, 31, 0.05), 0 8px 24px rgba(29, 29, 31, 0.06);
+  --e3: 0 24px 64px rgba(29, 29, 31, 0.16), 0 2px 8px rgba(29, 29, 31, 0.06);
+  --sk-a: #eeeff2;
+  --sk-b: #f7f7f9;
+  --scrim: rgba(29, 29, 31, 0.36);
 
   --r-sm: 7px; --r-md: 10px; --r-lg: 12px; --r-xl: 14px;
   --r-control: 8px;
@@ -101,12 +106,12 @@ html[data-theme="dark"],
   --amber: var(--m-amber);
   --red: var(--m-red);
   --hl: var(--m-violet);
-  --hl-fill: oklch(0.5 0.17 285 / 0.12);
-  --hl-hot: oklch(0.5 0.17 285 / 0.24);
-  --shadow-sm: 0 1px 2px rgba(20, 20, 15, 0.05), 0 6px 18px rgba(20, 20, 15, 0.05);
-  --shadow: 0 1px 2px rgba(20, 20, 15, 0.06), 0 16px 40px rgba(20, 20, 15, 0.08);
+  --hl-fill: rgba(0, 113, 227, 0.12);
+  --hl-hot: rgba(0, 113, 227, 0.24);
+  --shadow-sm: 0 1px 2px rgba(29, 29, 31, 0.05), 0 6px 18px rgba(29, 29, 31, 0.05);
+  --shadow: 0 1px 2px rgba(29, 29, 31, 0.06), 0 16px 40px rgba(29, 29, 31, 0.08);
   --radius: 14px;
-  --sans: "Geist", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --sans: "Poppins", "Geist", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --mono: "Geist Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
 
   /* review.css */
@@ -120,101 +125,102 @@ html[data-theme="dark"],
   --rv-line-2: var(--m-line-field);
   --rv-accent: var(--m-violet);
   --rv-accent-ink: var(--m-violet-ink);
-  --rv-accent-soft: oklch(0.5 0.17 285 / 0.07);
+  --rv-accent-soft: rgba(0, 113, 227, 0.09);
   --rv-ok: var(--m-green);
-  --rv-ok-ink: oklch(0.44 0.1 155);
-  --rv-ok-soft: oklch(0.97 0.02 155);
+  --rv-ok-ink: #16772f;
+  --rv-ok-soft: #eaf7ee;
   --rv-warn: var(--m-amber);
-  --rv-warn-ink: oklch(0.48 0.1 65);
-  --rv-warn-soft: oklch(0.975 0.025 80);
+  --rv-warn-ink: #8a5300;
+  --rv-warn-soft: #fff5dc;
   --rv-bad: var(--m-red);
-  --rv-bad-ink: oklch(0.5 0.17 25);
-  --rv-bad-soft: oklch(0.975 0.015 25);
-  --rv-scrim: rgba(26, 26, 25, 0.32);
-  --rv-shadow: 0 24px 64px rgba(20, 20, 15, 0.16), 0 2px 8px rgba(20, 20, 15, 0.06);
-  --rv-shadow-sm: 0 1px 2px rgba(20, 20, 15, 0.05), 0 8px 24px rgba(20, 20, 15, 0.06);
-  --rv-sk-a: #efeeea;
-  --rv-sk-b: #f7f7f5;
+  --rv-bad-ink: #c4252c;
+  --rv-bad-soft: #fdeded;
+  --rv-scrim: rgba(29, 29, 31, 0.36);
+  --rv-shadow: 0 24px 64px rgba(29, 29, 31, 0.16), 0 2px 8px rgba(29, 29, 31, 0.06);
+  --rv-shadow-sm: 0 1px 2px rgba(29, 29, 31, 0.05), 0 8px 24px rgba(29, 29, 31, 0.06);
+  --rv-sk-a: #eeeff2;
+  --rv-sk-b: #f7f7f9;
 }
 
 html[data-theme="dark"],
 :root[data-theme="dark"] {
-  --m-paper: #141413;
-  --m-panel: #1b1b1a;
-  --m-field: #222220;
-  --m-hover: #262624;
-  --m-active: #2e2e2b;
-  --m-ink: #ededea;
-  --m-ink-2: #c9c8c2;
-  --m-muted: #9a9993;
-  --m-faint: #85847e;
-  --m-line: #2b2b29;
-  --m-line-soft: #262624;
-  --m-line-field: #3a3a37;
-  --m-violet: oklch(0.74 0.12 285);
-  --m-violet-ink: oklch(0.8 0.1 285);
-  --m-green: oklch(0.72 0.13 155);
-  --m-amber: oklch(0.78 0.13 75);
-  --m-red: oklch(0.7 0.15 25);
-  --m-grey: #6a6964;
+  --m-paper: #1d1d1f;        /* brand Ink as the ground */
+  --m-panel: #242426;
+  --m-field: #2a2a2d;
+  --m-hover: #2c2c2e;
+  --m-active: #1b324f;       /* blue-tinted selection */
+  --m-ink: #f5f5f7;
+  --m-ink-2: #d2d2d7;
+  --m-muted: #a1a1a6;
+  --m-faint: #98989d;
+  --m-line: #333336;
+  --m-line-soft: #2c2c2e;
+  --m-line-field: #3a3a3c;
+  --m-violet: #4da3ff;
+  --m-violet-ink: #6cb4ff;
+  --m-green: #34c759;
+  --m-amber: #ffb340;
+  --m-red: #ff6961;
+  --m-grey: #636366;
 
-  --surface-2: #1f1f1d;
-  --accent-soft: oklch(0.74 0.12 285 / 0.13);
-  --accent-line: oklch(0.74 0.12 285 / 0.35);
-  --ring: 0 0 0 3px rgba(237, 237, 234, 0.08);
-  --primary-bg: #ededea;
-  --primary-bg-hover: #ffffff;
-  --primary-text: #1a1a19;
-  --inverse-bg: #ededea;
-  --inverse-text: #1a1a19;
+  --surface-2: #202022;
+  --accent-soft: rgba(77, 163, 255, 0.14);
+  --accent-line: rgba(77, 163, 255, 0.38);
+  --ring: 0 0 0 3px rgba(77, 163, 255, 0.22);
+  --primary-bg: #0071e3;     /* Webo Blue, white label 4.7:1 */
+  --primary-bg-hover: #0062c4;
+  --primary-text: #ffffff;
+  --inverse-bg: #f5f5f7;
+  --inverse-text: #1d1d1f;
 
-  --success-ink: oklch(0.8 0.1 155); --success-bg: #17231c; --success-line: #2a4434;
-  --warn-ink: oklch(0.84 0.1 80);    --warn-bg: #2a2315;    --warn-line: #4a3d22;
-  --danger-ink: oklch(0.8 0.1 25);   --danger-bg: #2c1a19;  --danger-line: #4d2d2a;
-  --info-bg: oklch(0.74 0.12 285 / 0.1); --info-line: oklch(0.74 0.12 285 / 0.3);
-  --neutral-ink: #c9c8c2; --neutral-bg: #262624; --neutral-line: #3a3a37;
-  --brand-bg: oklch(0.74 0.12 285 / 0.13); --brand-line: oklch(0.74 0.12 285 / 0.32);
+  --success-ink: #6ee7a0; --success-bg: #15291d; --success-line: #25482f;
+  --warn-ink: #ffd27a;    --warn-bg: #2e2414;    --warn-line: #4d3c1f;
+  --danger-ink: #ff9a93;  --danger-bg: #33191a;  --danger-line: #552826;
+  --info-bg: rgba(77, 163, 255, 0.12); --info-line: rgba(77, 163, 255, 0.32);
+  --neutral-ink: #d2d2d7; --neutral-bg: #2c2c2e; --neutral-line: #3a3a3c;
+  --brand-bg: rgba(77, 163, 255, 0.14); --brand-line: rgba(77, 163, 255, 0.34);
 
   --e2: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.35);
   --e3: 0 24px 64px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.3);
-  --sk-a: #232321;
-  --sk-b: #2b2b29;
-  --scrim: rgba(0, 0, 0, 0.55);
+  --sk-a: #2a2a2c;
+  --sk-b: #323235;
+  --scrim: rgba(0, 0, 0, 0.6);
 
-  --hl-fill: oklch(0.74 0.12 285 / 0.16);
-  --hl-hot: oklch(0.74 0.12 285 / 0.3);
+  --hl-fill: rgba(77, 163, 255, 0.18);
+  --hl-hot: rgba(77, 163, 255, 0.32);
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
   --shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
 
-  --rv-ok-soft: #17231c;
-  --rv-warn-soft: #2a2315;
-  --rv-bad-soft: #2c1a19;
-  --rv-ok-ink: oklch(0.8 0.1 155);
-  --rv-warn-ink: oklch(0.84 0.1 80);
-  --rv-bad-ink: oklch(0.8 0.1 25);
-  --rv-accent-soft: oklch(0.74 0.12 285 / 0.13);
-  --rv-scrim: rgba(0, 0, 0, 0.55);
+  --rv-ok-soft: #15291d;
+  --rv-warn-soft: #2e2414;
+  --rv-bad-soft: #33191a;
+  --rv-ok-ink: #6ee7a0;
+  --rv-warn-ink: #ffd27a;
+  --rv-bad-ink: #ff9a93;
+  --rv-accent-soft: rgba(77, 163, 255, 0.14);
+  --rv-scrim: rgba(0, 0, 0, 0.6);
   --rv-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
   --rv-shadow-sm: 0 8px 24px rgba(0, 0, 0, 0.4);
-  --rv-sk-a: #232321;
-  --rv-sk-b: #2b2b29;
+  --rv-sk-a: #2a2a2c;
+  --rv-sk-b: #323235;
 }
 
 /* ====================================================================== type */
 
-/* Geist is loaded at 400/500/600 only. With synthesis off, every older
-   700–900 weight in the app resolves to the 600 face: firm, never heavy. */
+/* Poppins is the brand face (300–700). Headings stop at 600; with synthesis
+   off, no weight is ever faked. Poppins is wider than Geist, so tracking is
+   0 on body text and only a touch negative on headings. */
 html { font-synthesis: none; }
 body {
   font-family: var(--sans);
   background: var(--bg);
   color: var(--text);
-  letter-spacing: -0.003em;
+  letter-spacing: 0;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 code, kbd, samp, pre, .mono { font-family: var(--mono); }
-::selection { background: oklch(0.5 0.17 285 / 0.18); }
+::selection { background: rgba(0, 113, 227, 0.2); }
 
 /* Eyebrows become a quiet mono label, like the design's "eSource" tag. */
 .eyebrow, .wh-eyebrow, .login-kicker {
@@ -248,11 +254,11 @@ code, kbd, samp, pre, .mono { font-family: var(--mono); }
   font-size: 12px; font-weight: 500; color: var(--text-3);
 }
 
-.wh-h1 { font-size: 24px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.25; }
+.wh-h1 { font-size: 24px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.3; }
 .wh-page-sub { font-size: 14px; color: var(--text-3); }
 .wh-page-head { margin-bottom: 28px; }
 .wh-page-head:has(> .wh-page-titles > .wh-eyebrow) > .wh-page-actions { margin-top: 18px; }
-.wh-layer-title { font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
+.wh-layer-title { font-size: 16px; font-weight: 600; letter-spacing: -0.005em; }
 
 /* ==================================================================== shell */
 
@@ -281,7 +287,7 @@ html[data-theme="dark"] .topbar {
 .wh-sidenav { background: var(--surface); border-right-color: var(--border); padding: 16px 12px; }
 .wh-nav-link {
   min-height: 36px; padding: 0 10px; gap: 10px;
-  border-radius: 7px; font-size: 14px; font-weight: 400; color: #5e5d58;
+  border-radius: 7px; font-size: 14px; font-weight: 400; color: var(--text-2);
 }
 html[data-theme="dark"] .wh-nav-link { color: var(--text-2); }
 .wh-nav-link:hover { background: var(--surface-3); color: var(--text); }
@@ -299,7 +305,7 @@ html[data-theme="dark"] .wh-nav-badge {
 }
 .wh-nav-badge--live { background: var(--accent); color: #fff; }
 .wh-nav-badge--live::after { border-color: var(--accent); }
-html[data-theme="dark"] .wh-nav-badge--live { color: #1a1a19; }
+html[data-theme="dark"] .wh-nav-badge--live { color: #1d1d1f; }
 .wh-nav-foot { border-top-color: var(--m-line-soft); }
 
 .wh-screen { max-width: 1240px; padding: 40px 40px 96px; }
@@ -344,7 +350,7 @@ html[data-theme="dark"] .btn-primary.wh-btn:hover:not(:disabled),
 }
 #app-shell .wh-btn-danger-quiet { color: var(--danger-ink); }
 .wh-btn-danger { background: var(--danger-ink); color: #fff; }
-html[data-theme="dark"] .wh-btn-danger { background: oklch(0.55 0.17 25); color: #fff; }
+html[data-theme="dark"] .wh-btn-danger { background: #d12f35; color: #fff; }
 
 .wh-icon-btn { border-radius: 7px; }
 .link-btn { color: var(--accent-ink); font-weight: 500; }
@@ -434,12 +440,12 @@ html[data-theme="dark"] .wh-continue-icon {
 }
 .wh-input:hover, .wh-search:hover { border-color: var(--m-grey); }
 .wh-input:focus, .wh-search:focus-within {
-  border-color: var(--text);
+  border-color: var(--accent);
   box-shadow: var(--ring);
 }
 .wh-field-label { font-weight: 500; color: var(--text-2); }
-.wh-check { accent-color: var(--m-ink); }
-html[data-theme="dark"] .wh-check { accent-color: var(--m-ink); }
+.wh-check { accent-color: var(--accent); }
+html[data-theme="dark"] .wh-check { accent-color: var(--accent); }
 
 .wh-pick, .wh-toggle-chip {
   border-radius: 8px; font-weight: 400; background: var(--m-field); color: var(--text);
@@ -540,7 +546,7 @@ html[data-theme="dark"] .wh-check { accent-color: var(--m-ink); }
   width: min(340px, 100%); padding: 0; gap: 18px;
 }
 .login-logo { width: 132px; }
-.login-card h1 { font-size: 24px; font-weight: 600; letter-spacing: -0.02em; }
+.login-card h1 { font-size: 24px; font-weight: 600; letter-spacing: -0.01em; }
 .login-lede { color: var(--text-3); font-size: 14px; }
 .login-field { font-weight: 400; color: var(--text-2); }
 .login-field input {
@@ -548,7 +554,7 @@ html[data-theme="dark"] .wh-check { accent-color: var(--m-ink); }
   border-color: var(--border-2); background: var(--m-field); font-weight: 400;
 }
 .login-field input:focus {
-  border-color: var(--text);
+  border-color: var(--accent);
   box-shadow: var(--ring);
   background: var(--m-field);
 }
@@ -558,17 +564,17 @@ html[data-theme="dark"] .wh-check { accent-color: var(--m-ink); }
 
 .login-aside,
 :root[data-theme="dark"] .login-aside {
-  background: #1a1a19;
-  color: #f3f2ee;
+  background: #1d1d1f;
+  color: #ffffff;
 }
-html[data-theme="dark"] .login-aside { background: #0e0e0d; border-left: 1px solid var(--border); }
-.login-kicker { color: #9a9993; }
-.login-aside h2 { font-weight: 500; letter-spacing: -0.025em; line-height: 1.15; max-width: 18ch; }
-.login-aside-lede { color: #b5b4ae; }
-.login-points { border-top-color: #33322f; color: #d5d4ce; font-weight: 400; }
+html[data-theme="dark"] .login-aside { background: #161617; border-left: 1px solid var(--border); }
+.login-kicker { color: #a1a1a6; }
+.login-aside h2 { font-weight: 500; letter-spacing: -0.015em; line-height: 1.15; max-width: 18ch; }
+.login-aside-lede { color: #c7c7cc; }
+.login-points { border-top-color: #3a3a3c; color: #d2d2d7; font-weight: 400; }
 .login-points li::before {
   width: 6px; height: 6px; margin-top: 8px;
-  background: #6b6a65;
+  background: #ffe066;       /* brand "trace" dot */
 }
 
 /* ============================================================ review screens */
@@ -577,7 +583,7 @@ html[data-theme="dark"] .login-aside { background: #0e0e0d; border-left: 1px sol
 .pane-original .pane-body,
 .rv-open-original { background: var(--m-paper); }
 html[data-theme="dark"] .pane-original .pane-body,
-html[data-theme="dark"] .rv-open-original { background: #0e0e0d; }
+html[data-theme="dark"] .rv-open-original { background: #161617; }
 .pane-extracted .pane-body { background: var(--surface); }
 .sk-page { background: var(--m-field); }
 
@@ -598,7 +604,7 @@ html[data-theme="dark"] .rv-open-original { background: #0e0e0d; }
 .wh-stat--danger { --stat-dot: var(--danger); }
 .wh-stat--info, .wh-stat--brand { --stat-dot: var(--accent); }
 .wh-stat :is(dd, .wh-stat-value) {
-  margin-top: 8px; font-size: 28px; font-weight: 500; letter-spacing: -0.02em;
+  margin-top: 8px; font-size: 27px; font-weight: 500; letter-spacing: -0.01em;
 }
 .wh-stat--danger :is(dd, .wh-stat-value) { color: var(--text); }
 .wh-stat.is-zero :is(dd, .wh-stat-value) { color: var(--m-grey); }
@@ -610,7 +616,7 @@ html[data-theme="dark"] .rv-open-original { background: #0e0e0d; }
   border-radius: 10px; background: var(--surface-3); color: var(--text-3);
 }
 .wh-empty--error .wh-empty-icon { background: var(--danger-bg); color: var(--danger-ink); }
-.wh-empty-title { font-size: 15px; font-weight: 600; letter-spacing: -0.005em; }
+.wh-empty-title { font-size: 15px; font-weight: 600; letter-spacing: 0; }
 .wh-empty-body { font-size: 13.5px; }
 
 /* ======================================================== selection bar */
@@ -634,7 +640,7 @@ html[data-theme="dark"] .rv-open-original { background: #0e0e0d; }
 /* "Not scanned" is a neutral fact, not an accent. */
 .wh-chip[data-status="new"] { --chip-dot: var(--m-grey); }
 
-/* Selected rows are marked in ink, not violet. */
+/* Selected rows are marked in ink, not blue. */
 .wh-src-table .wh-row.is-checked td:first-child { box-shadow: inset 2px 0 0 var(--text); }
 .wh-src-table .wh-row.is-checked:focus-visible td:first-child {
   box-shadow: inset 2px 0 0 var(--text), inset 0 2px 0 var(--focus-ring), inset 0 -2px 0 var(--focus-ring);
@@ -674,3 +680,11 @@ html[data-theme="dark"] .rv-open-original { background: #0e0e0d; }
 .crf-add-row { margin: 8px 0 4px; min-height: 30px; padding: 0 12px; font-size: 13px; }
 /* A record that can't be changed shows no "Add row", even before the form redraws. */
 body.read-only .crf-add-row { display: none; }
+
+/* Brand sign-in polish: the headline at the brand artwork's weight, the logo
+   aligned with the form below it. */
+.login-aside h2 { font-weight: 600; }
+.login-card img.login-logo { align-self: flex-start; margin: 0; }
+
+/* Visit names wrap between words, never mid-word ("All Applicable", not "Applic/able"). */
+.wh-inbox-table td.wh-col-visit { min-width: 12ch; overflow-wrap: normal; word-break: normal; }

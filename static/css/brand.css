@@ -1,0 +1,106 @@
+/* Webo Healthtech brand layer.
+   Loaded right after styles.css: the Poppins faces arrive early, and the theme
+   files that follow can still re-point colours. The logo rules use higher
+   specificity than the older sizing rules in shell.css / minimal.css on purpose.
+
+   Logo rule (brand kit): full-colour logo only on White or Surface; on Ink or in
+   dark mode, the reversed logo. Never filter, recolour, or box the logo. */
+
+/* ------------------------------------------------------------------ fonts */
+@font-face {
+  font-family: "Poppins";
+  font-style: normal;
+  font-weight: 300;
+  font-display: swap;
+  src: url("/static/brand/fonts/Poppins-Light.ttf") format("truetype");
+}
+@font-face {
+  font-family: "Poppins";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/static/brand/fonts/Poppins-Regular.ttf") format("truetype");
+}
+@font-face {
+  font-family: "Poppins";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("/static/brand/fonts/Poppins-Medium.ttf") format("truetype");
+}
+@font-face {
+  font-family: "Poppins";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/static/brand/fonts/Poppins-SemiBold.ttf") format("truetype");
+}
+@font-face {
+  font-family: "Poppins";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/static/brand/fonts/Poppins-Bold.ttf") format("truetype");
+}
+
+/* ---------------------------------------------------- logo theme switching */
+/* Each logo is an <img> pair: .brand-logo--colour and .brand-logo--reversed.
+   The hidden one is display:none, so assistive tech announces only the other. */
+html:not([data-theme="dark"]) img.brand-logo--reversed,
+html[data-theme="dark"] img.brand-logo--colour {
+  display: none;
+}
+html:not([data-theme="dark"]) img.brand-logo--colour,
+html[data-theme="dark"] img.brand-logo--reversed {
+  display: block;
+}
+
+/* Topbar: ~26px tall, aspect ratio kept (SVG viewBox 520.5 x 146).
+   Also undoes shell.css's dark-mode white box behind the logo. */
+html .topbar .brand img.brand-logo,
+html[data-theme="dark"] .topbar .brand img.brand-logo {
+  height: 26px;
+  width: auto;
+  max-width: none;
+  background: none;
+  padding: 0;
+  border-radius: 0;
+  box-sizing: content-box;
+  filter: none;
+}
+
+/* Sign-in: ~34px tall. Undoes styles.css's dark-mode white box. */
+html .login-card img.login-logo.brand-logo,
+:root[data-theme="dark"] .login-card img.login-logo.brand-logo {
+  height: 34px;
+  width: auto;
+  max-width: none;
+  background: none;
+  padding: 0;
+  border-radius: 0;
+  filter: none;
+}
+
+/* ------------------------------------------------------ sign-in side panel */
+/* The panel is always an Ink ground, so it uses the on-dark trace and the
+   reversed-ground palette from the brand kit's "on ink" example. */
+:root .login-overlay .login-aside {
+  background: #1D1D1F;
+  color: #FFFFFF;
+}
+.login-trace {
+  display: block;
+  width: 120px;
+  height: 12px;
+  margin-bottom: 4px;
+}
+.login-aside h2 {
+  font-family: "Poppins", system-ui, sans-serif;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+/* The kit's on-ink example uses the lighter #80B8F1 tint
+   for the accent line, which also reads better at this size. */
+.login-aside .login-accent {
+  color: #80B8F1;
+}
