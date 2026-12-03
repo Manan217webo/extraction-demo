@@ -454,3 +454,34 @@ def test_the_role_matrix_id_is_found_in_the_login_or_its_token():
     grant = cronos_auth._grant({"accessToken": f"h.{claims}.s", "userId": "1", "expiresIn": 900})
     assert grant.role_matrix_id == "9"
     assert cronos_auth._grant({"accessToken": "a.b.c", "userId": "1"}).role_matrix_id is None
+
+
+def test_the_role_matrix_id_sent_as_a_list_gives_the_one_id():
+    # The dev EDC sends "iUserRoleMatrixID": [2] (December 2026).
+    import cronos_auth
+    assert cronos_auth._find_role_matrix({"iUserRoleMatrixID": [2]}) == "2"
+    assert cronos_auth._find_role_matrix({"iUserRoleMatrixID": ["2", 2]}) == "2"   # same id twice
+    grant = cronos_auth._grant({"accessToken": "a.b.c", "userId": "2", "iUserRoleMatrixID": [2]})
+    assert grant.role_matrix_id == "2"
+    # Several different ids: which one is unknown, so none (Performed By stays 0).
+    assert cronos_auth._find_role_matrix({"iUserRoleMatrixID": [2, 7]}) is None
+    assert cronos_auth._find_role_matrix({"iUserRoleMatrixID": []}) is None
+    assert cronos_auth._find_role_matrix({"iUserRoleMatrixID": [None, ""]}) is None
+
+
+def test_performed_by_sends_the_role_matrix_id_as_a_number(monkeypatch):
+    import asyncio
+    import api
+    import cronos_auth
+
+    grant = cronos_auth._grant({"accessToken": "a.b.c", "userId": "2", "iUserRoleMatrixID": [2]})
+
+    async def fake_load(redis, token):
+        return grant
+
+    monkeypatch.setattr(cronos_auth, "load_grant", fake_load)
+
+    class Request:
+        cookies: dict = {}
+
+    assert asyncio.run(api._performed_by(Request())) == 2

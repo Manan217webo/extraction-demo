@@ -207,14 +207,40 @@ class Grant:
     role_matrix_id: Optional[str] = None
 
 
+def _single_id(value: Any) -> Optional[str]:
+    """One role-matrix id from what Cronos sent: a number, a string, or a list.
+
+    The dev EDC sends a list (`"iUserRoleMatrixID": [2]`). One id in the list is
+    the user's; several can't be told apart without knowing which study or role
+    the save is for, so none is used (Performed By falls back to 0) until the EDC
+    team says how to choose.
+    """
+    if isinstance(value, (list, tuple)):
+        ids = list(dict.fromkeys(str(v).strip() for v in value
+                                 if v not in (None, "") and str(v).strip()))
+        if len(ids) == 1:
+            return ids[0]
+        if len(ids) > 1:
+            log.warning("cronos login sent %d role matrix ids; Performed By stays 0 "
+                        "until the EDC says which one to use", len(ids))
+        return None
+    if isinstance(value, dict) or value in (None, ""):
+        return None
+    text = str(value).strip()
+    return text or None
+
+
 def _find_role_matrix(data: Any) -> Optional[str]:
     """iUserRoleMatrixID wherever Cronos puts it: any key containing
-    'rolematrix' (case and separators ignored), at the top level or one level down."""
+    'rolematrix' (case and separators ignored), at the top level or one level down.
+    A list with one id (what the dev EDC sends) gives that id."""
     if not isinstance(data, dict):
         return None
     for key, value in data.items():
-        if "rolematrix" in re.sub(r"[^a-z]", "", str(key).lower()) and value not in (None, ""):
-            return str(value)
+        if "rolematrix" in re.sub(r"[^a-z]", "", str(key).lower()):
+            found = _single_id(value)
+            if found:
+                return found
     for value in data.values():
         if isinstance(value, dict):
             found = _find_role_matrix(value)
