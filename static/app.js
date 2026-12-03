@@ -534,6 +534,10 @@ const HARD_ISSUES = new Set([
   "below_expected_range", "above_expected_range",
 ]);
 
+// A table with up to this many columns is drawn as one grid (concomitant
+// medications has 14); a wider one falls back to stacked rows.
+const TABLE_MAX_COLUMNS = 16;
+
 /* ------------------------------------------------------------------ splitter
 
    How much of the window each pane deserves depends on the document and on who
@@ -1832,6 +1836,7 @@ function renderField(field, { compact = false } = {}) {
     evidence.textContent = `“${source.evidence}”`;
     meta.appendChild(evidence);
   }
+  if (compact) markCompactCell(row, field, meta);
   if (meta.childNodes.length) wrap.appendChild(meta);
 
   const commit = () => {
@@ -1861,8 +1866,9 @@ function renderField(field, { compact = false } = {}) {
     if (oldMeta && freshMeta) oldMeta.replaceWith(freshMeta);
     else if (oldMeta) oldMeta.remove();
     else if (freshMeta) wrap.appendChild(freshMeta);
-    ["has-edit", "is-sent", "is-flagged"].forEach((name) =>
+    ["has-edit", "is-sent", "is-flagged", "is-low", "is-hard"].forEach((name) =>
       row.classList.toggle(name, fresh.classList.contains(name)));
+    if (compact) row.title = fresh.title;
     refreshHighlights();
     saveSession();
     notifyFormChanged();
@@ -1882,6 +1888,21 @@ function renderField(field, { compact = false } = {}) {
   if (compact) row.append(wrap);
   else row.append(label, wrap);
   return row;
+}
+
+/* A table cell shows the value alone, like the paper. What the full field shows
+   under it (page, confidence, flags, the other read) is the cell's tooltip, and
+   opens in the cell when it is selected; a dot marks a cell that needs a look. */
+function markCompactCell(row, field, meta) {
+  if (field.value !== null && typeof field.confidence === "number" && field.confidence < 0.6) {
+    row.classList.add("is-low");
+  }
+  if ((field.issues || []).some((code) => HARD_ISSUES.has(code))) row.classList.add("is-hard");
+  const notes = Array.from(meta.children)
+    .filter((node) => !node.classList.contains("use-other"))
+    .map((node) => node.textContent.trim())
+    .filter(Boolean);
+  row.title = notes.length ? `${notes.join(" · ")}\nClick for details.` : "";
 }
 
 function renderFieldGroup(title, fields, note) {
@@ -2428,9 +2449,10 @@ function renderForm(payload) {
         return;
       }
       const columns = group.field_definitions || [];
-      // These rows came off a printed table, so they read as one. Past about six
-      // columns a table stops fitting the pane and stacked rows are clearer.
-      if (columns.length > 1 && columns.length <= 6) {
+      // These rows came off a printed table, so they read as one grid, like the
+      // paper; a wide one scrolls sideways with its row heading kept in view.
+      // Only a very wide table falls back to stacked rows.
+      if (columns.length > 1 && columns.length <= TABLE_MAX_COLUMNS) {
         body.appendChild(renderGroupTable(group, columns));
       } else {
         group.instances.forEach((instance) => {

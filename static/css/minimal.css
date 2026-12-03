@@ -688,3 +688,29 @@ body.read-only .crf-add-row { display: none; }
 
 /* Visit names wrap between words, never mid-word ("All Applicable", not "Applic/able"). */
 .wh-inbox-table td.wh-col-visit { min-width: 12ch; overflow-wrap: normal; word-break: normal; }
+
+/* Tables read like the paper: each cell is the value alone. Its details (page,
+   confidence, flags, the other read) open when the cell is selected and are its
+   tooltip; a dot in the corner marks a cell that needs a look. */
+.crf-table td { min-width: 9.5rem; }
+.crf-table .field.is-compact { position: relative; padding: 4px 6px; }
+.crf-table .field.is-compact .field-meta { display: none; }
+.crf-table .field.is-compact.is-selected .field-meta { display: flex; margin-top: 4px; }
+.crf-table .field.is-compact.is-flagged::after,
+.crf-table .field.is-compact.has-conflict::after,
+.crf-table .field.is-compact.is-low::after,
+.crf-table .field.is-compact.is-hard::after,
+.crf-table .field.is-compact.has-edit::after {
+  content: "";
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--m-amber);
+  pointer-events: none;
+}
+.crf-table .field.is-compact.is-hard::after { background: var(--m-red); }
+.crf-table .field.is-compact.has-edit::after { background: var(--m-violet); }
+.crf-table .field.is-compact.is-selected::after { display: none; }
