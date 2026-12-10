@@ -1219,6 +1219,28 @@ def _blocked(payload: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
+@router.get("/docs/{document_id}/inactive-rows")
+async def inactive_rows(document_id: str, request: Request) -> dict[str, Any]:
+    """The table rows the EDC holds as inactive for this document's visit, read
+    live: another document, or the EDC itself, may have made them so."""
+    import cronos
+    import edc
+    import visit_forms
+
+    user = await current(request)
+    async with db.session() as session:
+        document = await _document(session, document_id, user)
+        triple = (document.protocol_no, document.screening_no, document.visit_name)
+    if not all(triple):
+        return {"checked": False, "rows": []}
+    try:
+        visit = await edc.get_visit(*triple)
+    except (edc.EdcUnavailable, cronos_auth.CronosAuthError):
+        return {"checked": False, "rows": []}  # a notice, never a reason to fail the review
+    definition = visit_forms.build_definition(visit, cronos.local_forms())
+    return {"checked": True, "rows": visit_forms.inactive_rows(definition)}
+
+
 @router.post("/docs/{document_id}/preflight")
 async def preflight(document_id: str, body: PreflightRequest, request: Request) -> dict[str, Any]:
     user = await writer(request)
@@ -1232,7 +1254,10 @@ async def preflight(document_id: str, body: PreflightRequest, request: Request) 
                   if f.get("value") is not None and f.get("status") not in ("edited", "manual")
                   and set(f.get("issues") or []) & {"reads_disagree", "one_read_only", "low_confidence"}]
     missing = esource.missing_form_warnings(body.payload)
-    warnings = missing + warnings
+    # Rows of the page a table had no room for: never shown, so say it here too.
+    over = [str(t["message"]) for t in (body.payload.get("form") or {}).get("table_overflow") or []
+            if isinstance(t, dict) and t.get("message")]
+    warnings = missing + over + [w for w in warnings if w not in over]
     if open_flags:
         warnings = [f"{len(open_flags)} value(s) the AI was unsure of haven't been changed "
                     f"— make sure you checked them against the page: "
@@ -1446,16 +1471,31 @@ async def _verify_in_edc(document: db.Document, changes: list[dict[str, Any]]) -
     held: dict[tuple, Any] = {}
     for crf in visit.get("crfs") or []:
         for field in crf.get("fields") or []:
-            held[(crf.get("crfId"), field.get("field_id"))] = field.get("value")
+            # Rows of a dynamic table share field ids; an unsaved row 0 becomes 1.
+            held[(crf.get("crfId"), field.get("field_id"),
+                  field.get("table_row_number") or 1)] = field.get("value")
     mismatches = []
+    # New rows have no single field to read back; a crossed-out row reads back
+    # as its row_status.
+    row_changes = [c for c in changes if c.get("fieldName") == visit_forms.ROW_STATUS_FIELD]
+    inactive = {(crf.get("crfId"), field.get("table_row_number"))
+                for crf in visit.get("crfs") or [] for field in crf.get("fields") or []
+                if visit_forms._is_inactive(field)}
+    for change in row_changes:
+        now_inactive = (change["crfId"], change.get("table_row_number")) in inactive
+        if now_inactive != (change["new"] == visit_forms.ROW_INACTIVE):
+            mismatches.append({"crfName": change["crfName"], "fieldName": change["label"],
+                               "kind": "row_status", "row": change.get("table_row_number"),
+                               "sent": change["new"],
+                               "edc": visit_forms.ROW_INACTIVE if now_inactive else None})
+    changes = [change for change in changes if change.get("field_id") is not None]
     for change in changes:
-        if change.get("field_id") is None:
-            continue
-        now = held.get((change["crfId"], change["field_id"]))
+        now = held.get((change["crfId"], change["field_id"],
+                        change.get("table_row_number") or 1))
         if not visit_forms.same_value(str(change["new"]), str(now or "")):
             mismatches.append({"crfName": change["crfName"], "fieldName": change["fieldName"],
                                "sent": change["new"], "edc": now})
-    return {"checked": True, "matched": len(changes) - len(mismatches),
+    return {"checked": True, "matched": len(changes) + len(row_changes) - len(mismatches),
             "mismatches": mismatches}
 
 

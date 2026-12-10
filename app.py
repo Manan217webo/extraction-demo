@@ -741,8 +741,27 @@ async def session_ping(request: Request) -> dict[str, Any]:
     return {"expires_in": getattr(request.state, "expires_in", None)}
 
 
-@app.get("/")
-async def index() -> Response:
+class _RedactCredentials(logging.Filter):
+    """Keep a username or password in a query string out of the access log."""
+
+    _SECRET = re.compile(r"([?&](?:username|password)=)[^&\s]*", re.IGNORECASE)
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(self._SECRET.sub(r"\1***", a) if isinstance(a, str) else a
+                                for a in record.args)
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(_RedactCredentials())
+
+
+@app.api_route("/", methods=["GET", "POST"])
+async def index(request: Request) -> Response:
+    # A sign-in belongs to /api/login. One that lands here (the form sent before
+    # its script was ready, or an old link holding a password) gets a clean page.
+    if request.method == "POST" or {"username", "password"} & set(request.query_params):
+        return Response(status_code=303, headers={"Location": "/", "Cache-Control": "no-store"})
     html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
     stamp = _asset_stamp()
     html = _ASSET_REF.sub(rf'\1="\2?v={stamp}"', html)

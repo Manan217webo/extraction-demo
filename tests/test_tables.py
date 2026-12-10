@@ -468,3 +468,334 @@ def test_the_performed_by_key_can_be_renamed(monkeypatch):
     body, _ = visit_forms.build_save(definition, form, {}, performed_by=0)
     field = body["crfs"][0]["fields"][0]
     assert field["iPerformedBy"] == 0 and "iModifyBy" not in field
+
+
+# --------------------------------------------------------------------------- crossed-out rows
+
+
+def _struck(sid, gid, row, fid, text):
+    return {**_read(sid, gid, row, fid, None), "corrected": True, "struck_value": text}
+
+
+def _crossed(reads, **crf):
+    """(fields sent, changes) for a two-row table given reads(sid, gid, ids)."""
+    crf = _meds_crf(**{"rows": 2, "dynamic": True, "values": {(2, "Medication"): "Dolo"}, **crf})
+    definition = visit_forms.build_definition(_visit(crf), [])
+    form = mapping.build_form(definition, reads(*_ids(definition)), None)
+    # The round trip through the browser must not lose the strike-through.
+    payload = mapping.revalidate({"form": json.loads(json.dumps(form))})
+    body, _ = visit_forms.build_save(definition, payload["form"], {})
+    return [f for c in body["crfs"] for f in c["fields"]], body["_delta"]["changes"]
+
+
+def _whole_row(sid, gid, ids, row=2):
+    return [_struck(sid, gid, row, ids["S No."], "02"),
+            _struck(sid, gid, row, ids["Medication"], "Dolo"),
+            _struck(sid, gid, row, ids["Dose"], "650 mg")]
+
+
+def test_a_crossed_out_row_is_sent_inactive_and_the_rest_as_before():
+    sent, changes = _crossed(lambda s, g, i: [
+        _read(s, g, 1, i["Medication"], "Crocin"), *_whole_row(s, g, i)])
+    active = [f for f in sent if f["table_row_number"] == 1]
+    assert [f["value"] for f in active] == ["Crocin"] and "row_status" not in active[0]
+    crossed = [f for f in sent if f["table_row_number"] == 2]
+    assert len(crossed) == 3 and all(f["row_status"] == "N" for f in crossed)
+    assert {f["field_name"]: f["value"] for f in crossed} == {
+        "S No.": "", "Medication": "Dolo", "Dose": ""}   # the EDC's own values, untouched
+    assert [c["new"] for c in changes if c["fieldName"] == "row_status"] == ["N"]
+
+
+def test_a_serial_number_left_uncrossed_keeps_the_row_active():
+    sent, _ = _crossed(lambda s, g, i: [_read(s, g, 2, i["S No."], "2"), *_whole_row(s, g, i)[1:]])
+    assert all("row_status" not in f for f in sent)
+    assert [f["value"] for f in sent if f["field_name"] == "Medication"] == [""]  # blanked
+
+
+def test_one_uncrossed_entry_blanks_the_rest_instead():
+    sent, _ = _crossed(lambda s, g, i: [*_whole_row(s, g, i)[:2], _read(s, g, 2, i["Dose"], "1")])
+    assert all("row_status" not in f for f in sent)
+    assert {f["field_name"]: f["value"] for f in sent} == {"Medication": "", "Dose": "1"}
+
+
+@pytest.mark.parametrize("reads", [
+    # some cells struck, one live
+    lambda s, g, i: [_struck(s, g, 2, i["Medication"], "Dolo"), _read(s, g, 2, i["Dose"], "5 mg")],
+    # struck, with a correction beside it
+    lambda s, g, i: [{**_struck(s, g, 2, i["Medication"], "Dolo"), "value": "Crocin"},
+                     _struck(s, g, 2, i["Dose"], "5 mg")],
+    # dashes, as an entry or misreported as a strike-through
+    lambda s, g, i: [_read(s, g, 2, i["Medication"], "-----")],
+    lambda s, g, i: [_struck(s, g, 2, i["Medication"], "-----")],
+    # a blank row
+    lambda s, g, i: [],
+    # one cell struck, another read as "NA" (stored as blank)
+    lambda s, g, i: [{**_struck(s, g, 2, i["Medication"], "Dolo")},
+                     {**_read(s, g, 2, i["Dose"], None), "evidence": "NA"}],
+    # one cell struck, but the EDC holds Medication and the read saw nothing there
+    lambda s, g, i: [_struck(s, g, 2, i["Dose"], "650 mg")],
+    # the struck text is the word "null"
+    lambda s, g, i: [_struck(s, g, 2, i["Medication"], "null")],
+])
+def test_any_other_row_never_carries_a_row_status(reads):
+    sent, _ = _crossed(reads)
+    assert all("row_status" not in f for f in sent)
+
+
+def test_a_fixed_table_never_carries_a_row_status():
+    assert _crossed(_whole_row, dynamic=False) == ([], [])
+
+
+def test_a_crossed_out_row_the_edc_does_not_have_is_not_sent():
+    assert _crossed(lambda s, g, i: _whole_row(s, g, i, row=3)) == ([], [])
+
+
+def test_a_table_only_guessed_to_be_dynamic_never_carries_a_row_status():
+    assert _crossed(_whole_row, dynamic=None) == ([], [])
+
+
+def test_a_cell_the_reviewer_edited_keeps_the_row_active():
+    definition = visit_forms.build_definition(
+        _visit(_meds_crf(rows=2, dynamic=True, values={(2, "Medication"): "Dolo"})), [])
+    form = mapping.build_form(definition, _whole_row(*_ids(definition)), None)
+    cell = form["sections"][0]["groups"][0]["instances"][1]["fields"][1]
+    cell["status"] = "edited"                      # cleared by hand
+    body, _ = visit_forms.build_save(definition, form, {})
+    sent = [f for c in body["crfs"] for f in c["fields"]]
+    assert [f["value"] for f in sent] == [""] and "row_status" not in sent[0]
+
+
+def test_a_crossed_out_row_warns_the_reviewer():
+    definition = visit_forms.build_definition(_visit(_meds_crf(rows=2, dynamic=True)), [])
+    form = mapping.build_form(definition, _whole_row(*_ids(definition)), None)
+    _, warnings = visit_forms.build_save(definition, form, {})
+    assert any("Row 2" in w and "inactive" in w for w in warnings)
+
+
+def _live_crf(rows):
+    """A dynamic table as the EDC returns it once saved (10 December 2026): every
+    row shares the column's field_id, and only table_row_number tells them apart."""
+    crf = _meds_crf(rows=1, dynamic=True)
+    crf["fields"] = crf["fields"][:1] + [
+        {**_cell(808 + col, name, 1, col, value=f"{name} {row}"), "table_row_number": row}
+        for col, name in enumerate(("S No.", "Medication", "Dose"), start=1) for row in rows]
+    return crf
+
+
+def _inactive_rows(rows, struck):
+    definition = visit_forms.build_definition(_visit(_live_crf(rows)), [])
+    reads = _whole_row(*_ids(definition), row=struck)
+    body, _ = visit_forms.build_save(definition, mapping.build_form(definition, reads, None), {})
+    return [(f["field_id"], f["table_row_number"], f["value"])
+            for c in body["crfs"] for f in c["fields"] if f.get("row_status") == "N"]
+
+
+def test_rows_sharing_field_ids_are_deactivated_by_row_number():
+    assert _inactive_rows((1, 2, 3, 4), 2) == [
+        (809, 2, "S No. 2"), (810, 2, "Medication 2"), (811, 2, "Dose 2")]
+
+
+def test_a_missing_edc_row_never_shifts_the_inactive_flag_to_the_next_row():
+    assert _inactive_rows((1, 3, 4), 2) == []
+    assert {row for _, row, _ in _inactive_rows((1, 3, 4), 3)} == {3}
+
+
+def test_the_blank_template_row_is_not_deactivated():
+    assert _inactive_rows((0,), 1) == []
+
+
+def test_a_partly_struck_row_sends_the_struck_cells_blank():
+    definition = visit_forms.build_definition(_visit(_live_crf((1, 2))), [])
+    sid, gid, ids = _ids(definition)
+    reads = [_struck(sid, gid, 1, ids["Medication"], "Crocin"),      # struck
+             _read(sid, gid, 1, ids["Dose"], "Dose 1")]              # still live
+    body, _ = visit_forms.build_save(definition, mapping.build_form(definition, reads, None), {})
+    sent = [f for c in body["crfs"] for f in c["fields"]]
+    assert [(f["field_id"], f["table_row_number"], f["value"]) for f in sent] == [(810, 1, "")]
+    assert "row_status" not in sent[0]
+    assert sent[0]["vRemarks"] == visit_forms.STRUCK_OUT_REMARK
+
+
+def test_only_struck_out_cells_of_a_dynamic_table_are_sent_blank():
+    blank = lambda reads, **kw: [f["value"] for f in _crossed(reads, **kw)[0]]
+    live = lambda s, g, i: _read(s, g, 2, i["Dose"], "5 mg")
+    # not read at all, or dashes reported as struck: the EDC's value is left alone
+    assert "" not in blank(lambda s, g, i: [live(s, g, i)])
+    assert "" not in blank(lambda s, g, i: [live(s, g, i), _struck(s, g, 2, i["Medication"], "---")])
+    # a fixed table behaves as before
+    assert "" not in blank(lambda s, g, i: [live(s, g, i), _struck(s, g, 2, i["Medication"], "Dolo")],
+                           dynamic=False)
+
+
+def test_a_strike_through_only_one_read_saw_neither_blanks_nor_deactivates():
+    import fields
+    definition = visit_forms.build_definition(_visit(_live_crf((1, 2))), [])
+    sid, gid, ids = _ids(definition)
+    base = {"evidence": None, "corrected": False, "struck_value": None, "rect": None}
+    both = [{**base, **r} for r in _whole_row(sid, gid, ids)]
+    second = copy.deepcopy(both)
+    second[2].update(corrected=False, struck_value=None)      # the second read didn't see Dose struck
+    rows = fields.reconcile(copy.deepcopy(both), second, prefer_second=False)
+    body, warnings = visit_forms.build_save(
+        definition, mapping.build_form(definition, rows, None), {})
+    sent = [f for c in body["crfs"] for f in c["fields"]]
+    assert [(f["field_id"], f["value"]) for f in sent] == [(809, ""), (810, "")]  # both saw these
+    assert all("row_status" not in f for f in sent)
+    assert any("two reads disagree" in w for w in warnings)
+    # Both reads agree on every entry: the row is inactive.
+    rows = fields.reconcile(copy.deepcopy(both), copy.deepcopy(both), prefer_second=False)
+    body, _ = visit_forms.build_save(definition, mapping.build_form(definition, rows, None), {})
+    assert all(f["row_status"] == "N" for c in body["crfs"] for f in c["fields"])
+
+
+@pytest.mark.parametrize("marked, inactive", [(True, True), (False, False), (None, False)])
+def test_the_reviewer_can_mark_a_row_crossed_out(marked, inactive):
+    """Route-style case: one entry wasn't read as struck, so the read alone gives no N."""
+    definition = visit_forms.build_definition(_visit(_live_crf((1, 2))), [])
+    sid, gid, ids = _ids(definition)
+    reads = [*_whole_row(sid, gid, ids)[:2], _read(sid, gid, 2, ids["Dose"], "1")]
+    form = mapping.build_form(definition, reads, None)
+    if marked is not None:
+        form["sections"][0]["groups"][0]["instances"][1]["crossed_out"] = marked
+    form = mapping.revalidate({"form": json.loads(json.dumps(form))})["form"]
+    body, _ = visit_forms.build_save(definition, form, {})
+    sent = [f for c in body["crfs"] for f in c["fields"]]
+    assert {f["table_row_number"] for f in sent} == {2}
+    assert [f.get("row_status") == "N" for f in sent] == [inactive] * 3
+
+
+def test_the_reviewer_can_undo_a_row_read_as_crossed_out():
+    definition = visit_forms.build_definition(_visit(_live_crf((1, 2))), [])
+    form = mapping.build_form(definition, _whole_row(*_ids(definition)), None)
+    form["sections"][0]["groups"][0]["instances"][1]["crossed_out"] = False
+    body, _ = visit_forms.build_save(definition, form, {})
+    assert all("row_status" not in f for c in body["crfs"] for f in c["fields"])
+
+
+def test_marking_a_row_of_a_fixed_table_does_nothing():
+    crf = _meds_crf(rows=2, dynamic=False)
+    definition = visit_forms.build_definition(_visit(crf), [])
+    form = mapping.build_form(definition, [], None)
+    form["sections"][0]["groups"][0]["instances"][0]["crossed_out"] = True
+    assert visit_forms.build_save(definition, form, {})[0]["crfs"] == []
+
+
+# --------------------------------------------------------------------------- inactive in the EDC
+
+
+def _inactive_definition():
+    """Row 1 as the EDC returns it after an N (10 December 2026)."""
+    crf = _live_crf((1, 2))
+    for field in crf["fields"]:
+        if field.get("table_row_number") == 1 and field["control_type"] != "table":
+            field["row_status"] = "N"
+    return visit_forms.build_definition(_visit(crf), [])
+
+
+def test_the_edc_s_inactive_rows_are_read_back():
+    definition = _inactive_definition()
+    sid, gid, _ = _ids(definition)
+    assert visit_forms.inactive_rows(definition) == [
+        {"section_id": sid, "group_id": gid, "row": 1}]
+
+
+def test_a_row_already_inactive_is_not_sent_again():
+    definition = _inactive_definition()
+    form = mapping.build_form(definition, _whole_row(*_ids(definition), row=1), None)
+    form["sections"][0]["groups"][0]["instances"][0]["crossed_out"] = True
+    body, warnings = visit_forms.build_save(definition, form, {})
+    assert body["crfs"] == [] and warnings == []
+
+
+def test_a_page_that_does_not_cross_out_an_inactive_row_says_so():
+    definition = _inactive_definition()
+    sid, gid, ids = _ids(definition)
+    form = mapping.build_form(
+        definition, [_read(sid, gid, 1, ids["Medication"], "Medication 1")], None)
+    body, warnings = visit_forms.build_save(definition, form, {})
+    assert body["crfs"] == []
+    assert any("Row 1" in w and "inactive in the EDC" in w for w in warnings)
+
+
+def test_make_row_active_sends_the_row_as_y_with_its_new_values():
+    definition = _inactive_definition()
+    sid, gid, ids = _ids(definition)
+    form = mapping.build_form(
+        definition, [_read(sid, gid, 1, ids["Medication"], "Changed")], None)
+    form["sections"][0]["groups"][0]["instances"][0]["reactivate"] = True
+    body, warnings = visit_forms.build_save(definition, form, {})
+    cells = body["crfs"][0]["fields"]
+    assert warnings == []
+    assert {c["row_status"] for c in cells} == {"Y"}
+    assert {c["table_row_number"] for c in cells} == {1}
+    assert all(c["field_id"] is not None for c in cells)
+    assert "Changed" in [c["value"] for c in cells]
+    assert any(c["new"] == "Y" for c in body["_delta"]["changes"])
+
+
+def test_make_row_active_does_nothing_to_a_row_that_is_already_active():
+    definition = visit_forms.build_definition(_visit(_live_crf((1, 2))), [])
+    sid, gid, ids = _ids(definition)
+    form = mapping.build_form(
+        definition, [_read(sid, gid, 1, ids["Medication"], "Changed")], None)
+    form["sections"][0]["groups"][0]["instances"][0]["reactivate"] = True
+    body, _ = visit_forms.build_save(definition, form, {})
+    assert all("row_status" not in c for c in body["crfs"][0]["fields"])
+
+
+# --------------------------------------------------------------------------- the EDC's row limit
+
+
+def _limited(maxrows, rows=1):
+    crf = _meds_crf(rows=rows)
+    crf["fields"][0]["vAttributes"] = json.dumps({"data-add-row": "Y", "maxrows": str(maxrows)})
+    return visit_forms.build_definition(_visit(crf), [])
+
+
+def test_rows_past_the_edc_limit_are_named_and_the_rest_still_go():
+    definition = _limited(3)
+    sid, gid, ids = _ids(definition)
+    reads = [_read(sid, gid, n, ids["Medication"], f"Drug {n}") for n in (1, 2, 3, 4, 5)]
+    form = mapping.build_form(definition, reads, None)
+    assert len(form["sections"][0]["groups"][0]["instances"]) == 3
+    assert form["table_overflow"][0]["message"] == (
+        "The EDC allows only 3 rows in CONMEDS: rows 4–5 on this page can't be sent.")
+    cells, _ = _new_cells(definition, form)
+    assert [c["value"] for c in cells] == ["Drug 2", "Drug 3"]
+
+
+def test_a_row_past_the_limit_is_caught_even_with_blank_rows_before_it():
+    definition = _limited(3)
+    sid, gid, ids = _ids(definition)
+    reads = [_read(sid, gid, n, ids["Medication"], f"Drug {n}") for n in (1, 5)]
+    form = mapping.build_form(definition, reads, None)
+    assert len(form["sections"][0]["groups"][0]["instances"]) == 1
+    assert "row 5 on this page" in form["table_overflow"][0]["message"]
+
+
+def test_a_limit_the_edc_sets_after_the_read_still_holds_at_submit():
+    free = visit_forms.build_definition(_visit(_meds_crf(rows=1)), [])
+    sid, gid, ids = _ids(free)
+    reads = [_read(sid, gid, n, ids["Medication"], f"Drug {n}") for n in (1, 2, 3)]
+    form = mapping.build_form(free, reads, None)
+    definition = _limited(2)
+    cells, _ = _new_cells(definition, form)
+    assert [c["value"] for c in cells] == ["Drug 2"]
+    _, warnings = visit_forms.build_save(definition, form, {})
+    assert "The EDC allows only 2 rows in CONMEDS: row 3 on this page can't be sent." in warnings
+
+
+@pytest.mark.parametrize("maxrows", [3, 5, 500, 3000])
+def test_the_edc_s_number_is_the_only_row_limit(maxrows):
+    group = _limited(maxrows)["sections"][0]["group"]
+    assert group["max_instances"] == maxrows
+
+
+def test_without_an_edc_limit_every_row_is_taken():
+    definition = visit_forms.build_definition(_visit(_meds_crf(rows=1)), [])
+    sid, gid, ids = _ids(definition)
+    reads = [_read(sid, gid, n, ids["Medication"], f"Drug {n}") for n in range(1, 121)]
+    form = mapping.build_form(definition, reads, None)
+    assert len(form["sections"][0]["groups"][0]["instances"]) == 120
+    assert "table_overflow" not in form
+    assert len(_new_cells(definition, form)[0]) == 119

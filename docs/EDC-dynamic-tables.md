@@ -118,6 +118,34 @@ We assume the EDC will:
 **Row numbers:** the first new row is the EDC's highest existing
 `table_row_number` + 1, and so on, in page order.
 
+## 2a. A crossed-out row (`row_status`)
+
+When every entry of a dynamic-table row, its serial number included, is struck through on the page with
+nothing written in its place, each cell of that row is sent with
+`"row_status": "N"` and the value the EDC already holds:
+
+```json
+{ "field_id": 812, "field_name": "Medication", "value": "Dolo",
+  "table_row_number": 2, "control_type": "text", "row_status": "N" }
+```
+
+Only a table the EDC itself flags as dynamic qualifies, and any cell that might
+be live (edited, read but not struck, or held by the EDC) keeps the row active.
+Nothing else carries `row_status`. Dashes (`-----`), blank rows, rows with any
+live value, fixed tables and plain fields are sent as before. A crossed-out row
+the EDC doesn't have is not sent.
+
+When only some cells of the row are struck through, the row stays active and
+each struck cell is sent with `"value": ""`, clearing what the EDC holds; the
+row's other cells are sent as usual.
+
+Tested live on 10 December 2026: `row_status: "N"` is accepted ("Saved"), but
+`GetVisitCRFData` returns the row with `row_status: "N"` on its cells (an active
+row has no `row_status`). eSource reads it back: such a row isn't sent as `N`
+again, and the review shows it as inactive. **Make row active** on that row sends
+its cells with `row_status: "Y"`. Confirmed live on 10 December 2026: the row
+reads back with no `row_status`, which means active.
+
 ## 3. Source images for new-row cells
 
 A crop for a new-row cell goes in `images` without a `field_id`:
@@ -143,7 +171,8 @@ response. Returning the new ids would still help:
 
 ## 5. Limits
 
-eSource reads up to 50 rows per dynamic table (`DYNAMIC_TABLE_MAX_ROWS`). If
+The EDC's Max Rows (`maxrows`) is the only row limit; without one, eSource takes
+every row (`DYNAMIC_TABLE_MAX_ROWS`, 2000, only guards against a misread number). If
 the EDC has its own limit, send it as `vAttributes.max_rows`.
 
 ## Where this lives in eSource

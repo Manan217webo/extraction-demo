@@ -112,7 +112,8 @@
 
     <div id="login-overlay" class="login-overlay" role="dialog" aria-modal="true" aria-labelledby="login-title">
       <div class="login-main">
-        <form id="login-form" class="login-card" autocomplete="on">
+        <!-- POST, so a sign-in sent before app.js is ready can never put the password in the URL. -->
+        <form id="login-form" class="login-card" autocomplete="on" method="post" action="/">
           <img src="/static/brand/whpl-logo-colour.svg" alt="Webo Healthtech" class="login-logo brand-logo brand-logo--colour" width="121" height="34" />
           <img src="/static/brand/whpl-logo-reversed.svg" alt="Webo Healthtech" class="login-logo brand-logo brand-logo--reversed" width="121" height="34" />
           <h1 id="login-title">Sign in</h1>
@@ -139,7 +140,7 @@
             </div>
           </div>
           <p id="login-error" class="login-error hidden" role="alert"></p>
-          <button type="submit" class="btn btn-primary btn-lg" id="login-submit"><span class="wh-btn-label">Sign in</span></button>
+          <button type="submit" class="btn btn-primary btn-lg" id="login-submit" disabled><span class="wh-btn-label">Sign in</span></button>
           <p class="login-note">For authorised study staff. Sign-ins and every change are recorded in the audit trail.</p>
         </form>
       </div>

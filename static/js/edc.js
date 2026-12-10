@@ -1501,6 +1501,7 @@
 
     const previous = state.sentKeys || [];
     state.sentKeys = sent ? (preflight.keys || keysForChanges(preflight.changes)).filter(Boolean) : previous;
+    if (sent && C.loadInactiveRows) C.loadInactiveRows();
     // Every edit now has a reason that the record carries.
     (state.edits || []).forEach((e) => { e.reason_pending = false; });
 
@@ -1510,6 +1511,8 @@
     modal.title.textContent = meta.esign
       ? (sent ? "Signed and submitted" : "Signed")
       : (sent ? "Submitted to the EDC" : "Marked as reviewed");
+    // The EDC accepted the save, but reading the visit back shows otherwise.
+    const missed = (res.verification && res.verification.mismatches) || [];
     const done = el("div", "rv-done");
     done.innerHTML =
       '<svg viewBox="0 0 52 52" width="64" height="64" aria-hidden="true">' +
@@ -1518,6 +1521,15 @@
     done.appendChild(el("p", "rv-done-line", `${attribution(sig)} · ${utcStamp(sig.signed_at)}`));
     done.setAttribute("role", "status");
     modal.body.appendChild(done);
+    if (missed.length) {
+      const note = el("div", "rv-done-note");
+      note.setAttribute("role", "status");
+      missed.forEach((m) => note.appendChild(el("p", "",
+        m.kind === "row_status"
+          ? `Row ${m.row} is still ${m.edc === "N" ? "inactive" : "active"} in the EDC.`
+          : `${m.fieldName} in the EDC is still ${m.edc ? `“${m.edc}”` : "blank"}.`)));
+      modal.body.appendChild(note);
+    }
     modal.dismissable = true;
 
     C.markSavedToEdc();
@@ -1532,6 +1544,10 @@
     // Submitted: changing it from here on is "Process again", with remarks.
     if (C.submittedNow) C.submittedNow();
 
+    if (missed.length) {
+      modal.foot.appendChild(button("Close", "btn btn-primary", () => closeAllLayers()));
+      return;
+    }
     setTimeout(() => {
       closeAllLayers();
       toast(sent
@@ -1826,7 +1842,7 @@
     // edits and reasons
     recordEdit, restoreEdit, editFor, reasonLabel, promptReason,
     // drafts
-    saveDraft, flush, isDirty, hasUnsavedChanges,
+    saveDraft, flush, isDirty, hasUnsavedChanges, markDirty,
     // submit
     openSubmit, openHistory,
     // navigation

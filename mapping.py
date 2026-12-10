@@ -313,6 +313,8 @@ def _reading(row: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
     if row.get("corrected"):
         reading["corrected"] = True
         reading["struck_value"] = row.get("struck_value")
+        if row.get("struck_unsure"):
+            reading["struck_unsure"] = True
     if row.get("reads"):
         reading["reads"] = row["reads"]
         reading["agreed"] = bool(row.get("agreed"))
@@ -486,9 +488,20 @@ def build_form(form: dict[str, Any], rows: list[dict[str, Any]],
                         and row.get("group_id") == group_id and row["instance"] == instance)
             ]
             if beyond:
-                overflow.append({"section": section.get("name"), "table": group.get("label"),
-                                 "rows_available": limit, "rows_read": max(beyond)})
-            instances = instances[: limit or len(instances)]
+                entry = {"section": section.get("name"), "table": group.get("label"),
+                         "rows_available": limit, "rows_read": max(beyond)}
+                if group.get("dynamic"):
+                    import visit_forms  # it imports this module
+                    entry["message"] = visit_forms.row_limit_message(
+                        section.get("name") or group.get("label"), limit, beyond,
+                        edc_limit=bool(group.get("edc_max_rows")))
+                overflow.append(entry)
+            if group.get("positional_rows"):
+                # These numbers are printed rows: past the limit is past the limit,
+                # even when blank rows before it leave fewer in all.
+                instances = [n for n in instances if not limit or n <= limit]
+            else:
+                instances = instances[: limit or len(instances)]
             if group.get("positional_rows") and group.get("dynamic"):
                 # A dynamic table: the rows the EDC has, plus every further row
                 # filled in on the page (sent as new rows when saved). Rows keep
@@ -547,6 +560,7 @@ def build_form(form: dict[str, Any], rows: list[dict[str, Any]],
                 "row_label": group["row_label"],
                 "row_names": group.get("row_names") or [],
                 "max_instances": group.get("max_instances"),
+                "edc_max_rows": group.get("edc_max_rows"),
                 "dynamic": bool(group.get("dynamic")),
                 "edc_rows": group.get("edc_rows"),
                 "field_definitions": group.get("fields") or [],
