@@ -480,8 +480,18 @@ def _structured_group(container: dict[str, Any], cells: list[dict[str, Any]],
         first_cell = by_cell.get((rows[0], columns[0])) or {}
         first_labels_rows = str(first_cell.get("control_type") or "").lower() == "label"
 
+    attributes = _attributes(container)
+    dynamic = is_dynamic_table(attributes, first_labels_rows)
+    # A dynamic table's rows keep the EDC's own numbers: it can return rows 1, 3
+    # and 4, and matching by order would file row 3's cells under row 2.
+    declared = is_dynamic_table(attributes, rows_are_named=True)
+    own_numbers = declared and all(c.get("table_row_number") is not None for c in cells)
+    last_row = max(rows) if rows else 0
+    row_count = last_row if own_numbers else len(rows)
+
     labels: list[str] = []
-    for number, row in enumerate(rows, start=1):
+    for position_in_table, row in enumerate(rows, start=1):
+        number = row if own_numbers else position_in_table
         if first_labels_rows:
             first = by_cell.get((row, columns[0])) if columns else None
             labels.append((first or {}).get("field_name") or f"Row {row}")
@@ -494,8 +504,6 @@ def _structured_group(container: dict[str, Any], cells: list[dict[str, Any]],
                 continue
             address[f"{section_id}|{group_id}|{number}|{ids[column]}"] = position[id(cell)]
 
-    attributes = _attributes(container)
-    dynamic = is_dynamic_table(attributes, first_labels_rows)
     # A new row copies each column's cell from the first row the EDC has:
     # its name, control and place in the table, with no field_id yet.
     templates = {}
@@ -510,18 +518,19 @@ def _structured_group(container: dict[str, Any], cells: list[dict[str, Any]],
         # A dynamic table is read for as many rows as the page has; a fixed one
         # for the rows the EDC holds.
         # The EDC's own "Max Rows" (vAttributes maxrows) caps a dynamic table.
-        "max_instances": (min(DYNAMIC_MAX_ROWS, max(len(rows), _int(attributes.get("maxrows")
+        "max_instances": (min(DYNAMIC_MAX_ROWS, max(row_count, _int(attributes.get("maxrows")
                                                                      or attributes.get("max_rows")) or DYNAMIC_MAX_ROWS))
                           if dynamic else (len(rows) or 1)),
-        "edc_rows": len(rows),
+        "edc_rows": row_count,
         "dynamic": dynamic,
         "declared_rows": _int(attributes.get("rows")),
         "positional_rows": True,
         "row_names": labels,
         "fields": definitions,
         # Server-side only (moved into the CRF's edc block by the caller).
-        "_new_row": {"templates": templates, "last_row": max(rows) if rows else 0,
-                     "edc_rows": len(rows)},
+        "_new_row": {"templates": templates, "last_row": last_row,
+                     "edc_rows": row_count,
+                     "declared": declared},
     }
     return group, labels, address
 
@@ -835,6 +844,71 @@ def _as_text(value: Any) -> str:
     return str(value)
 
 
+# A row crossed out on the page, in a dynamic table only, is sent as inactive.
+ROW_STATUS_FIELD = "row_status"
+ROW_INACTIVE = "N"
+ROW_ACTIVE = "Y"
+REACTIVATED_REMARK = "Row made active again by the reviewer"
+CROSSED_OUT_REMARK = "Row crossed out on the source document"
+MARKED_REMARK = "Row marked as crossed out by the reviewer"
+STRUCK_OUT_REMARK = "Entry struck out on the source document"
+
+
+def cell_struck_out(field: dict[str, Any]) -> bool:
+    """Whether a cell's writing was struck out with nothing in its place, and the
+    reviewer hasn't changed it since. Struck-out dashes don't count."""
+    if field.get("value") not in (None, "") or field.get("status") in ("edited", "manual"):
+        return False
+    reading = field.get("reading") or {}
+    text = str(reading.get("struck_value") or "").strip().lower()
+    return bool(reading.get("corrected") and not reading.get("struck_unsure")
+                and text not in ("null", "none")
+                and any(ch.isalnum() for ch in text))
+
+
+def row_crossed_out(fields: list[dict[str, Any]], in_edc: dict[str, str]) -> bool:
+    """Whether every entry of a table row, from its serial number to its last
+    column, was struck out with nothing in its place.
+
+    At least one cell must hold struck-out writing; dashes ("-----") are an entry,
+    not a strike-through. Anything that might be live keeps the row active: a
+    value, a cell the reviewer edited, something read but not struck ("NA"), or
+    an unstruck cell the EDC holds a value for. `in_edc` is the EDC's value per
+    field_id.
+    """
+    struck = False
+    for field in fields:
+        if field.get("type") == "label" or field.get("row_name"):
+            continue
+        if field.get("value") not in (None, "") or field.get("status") in ("edited", "manual"):
+            return False
+        reading = field.get("reading") or {}
+        if reading.get("struck_unsure"):
+            return False  # the two reads disagree that it is struck
+        if reading.get("corrected"):
+            struck = struck or cell_struck_out(field)
+        elif (field.get("source") or {}).get("evidence") or in_edc.get(field.get("field_id")):
+            return False
+    return struck
+
+
+def _is_inactive(record: Optional[dict[str, Any]]) -> bool:
+    status = (record or {}).get(ROW_STATUS_FIELD)
+    return str(status or "").strip().upper() == ROW_INACTIVE
+
+
+def inactive_rows(definition: dict[str, Any]) -> list[dict[str, Any]]:
+    """The dynamic-table rows the EDC itself returns as inactive."""
+    found = set()
+    for crf in definition["edc"]["crfs"]:
+        for addr, index in (crf.get("address") or {}).items():
+            section_id, group_id, row, _ = addr.split("|", 3)
+            declared = ((crf.get("new_rows") or {}).get(group_id) or {}).get("declared")
+            if declared and _is_inactive(crf["fields"][index].get("record")):
+                found.add((section_id, group_id, int(row)))
+    return [{"section_id": s, "group_id": g, "row": r} for s, g, r in sorted(found)]
+
+
 def build_save(definition: dict[str, Any], form: dict[str, Any],
                crops: dict[str, dict[str, Any]], *,
                reasons: Optional[dict[str, str]] = None,
@@ -861,6 +935,8 @@ def build_save(definition: dict[str, Any], form: dict[str, Any],
     used_crops: set[str] = set()
     changes: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
+    already_inactive = {(r["section_id"], r["group_id"], r["row"])
+                        for r in inactive_rows(definition)}
 
     for section in form.get("sections") or []:
         meta = by_section.get(section["section_id"])
@@ -874,9 +950,15 @@ def build_save(definition: dict[str, Any], form: dict[str, Any],
         labels: dict[int, Optional[str]] = {}
         new_cells: list[dict[str, Any]] = []
         remarks: dict[int, str] = {}
+        inactive: dict[int, str] = {}  # cells of crossed-out rows → their remark
+        reactivated: set[int] = set()  # cells of inactive rows being made active again
         held: dict[str, set[int]] = {}  # table label → screen rows not sent
         dynamic = {g["group_id"]: bool(g.get("dynamic")) for g in section.get("groups") or []}
         group_labels = {g["group_id"]: g.get("label") for g in section.get("groups") or []}
+
+        def declared_dynamic(group_id: Optional[str]) -> bool:
+            """A table the EDC itself marks dynamic, not one we guessed."""
+            return bool(((meta.get("new_rows") or {}).get(group_id or "") or {}).get("declared"))
 
         def add_new_cell(field: dict[str, Any], key: str, row: int,
                          growth: dict[str, Any], template_index: int) -> None:
@@ -970,8 +1052,18 @@ def build_save(definition: dict[str, Any], form: dict[str, Any],
             if field.get("value") is None:
                 # A blank the AI left is "not read", and leaves the EDC alone. A
                 # value the reviewer deliberately cleared is a change: it is sent
-                # as an empty value so the EDC matches the signed record.
-                if field.get("status") not in ("edited", "manual") or not existing:
+                # as an empty value so the EDC matches the signed record. So is
+                # an entry struck out in a dynamic-table row that isn't crossed
+                # out as a whole (a whole row goes as row_status N instead).
+                if not existing:
+                    return
+                if declared_dynamic(group_id) and (field.get("reading") or {}).get(
+                        "struck_unsure"):
+                    warnings.append(f"“{field['label']}” in row {row} of {meta['crfName']} may be "
+                                    f"crossed out, but the AI's two reads disagree. The EDC keeps "
+                                    f"“{existing}”. Check it against the page.")
+                struck = declared_dynamic(group_id) and cell_struck_out(field)
+                if field.get("status") not in ("edited", "manual") and not struck:
                     return
                 new_value = ""
             else:
@@ -987,7 +1079,9 @@ def build_save(definition: dict[str, Any], form: dict[str, Any],
             # reason for this field; else, replacing a value the EDC already
             # holds, the rescan's remarks; a first entry needs none.
             given = (reasons or {}).get(field.get("key") or key)
-            remarks[index] = given or ((rescan_reason or UPDATE_REMARK) if existing else "")
+            default = (STRUCK_OUT_REMARK if not new_value and cell_struck_out(field)
+                       else UPDATE_REMARK)
+            remarks[index] = given or ((rescan_reason or default) if existing else "")
             # The browser keys crops by field.key. The reconstructed address is
             # the fallback when a payload was built without keys.
             crop_key = field.get("key") or key
@@ -1009,6 +1103,59 @@ def build_save(definition: dict[str, Any], form: dict[str, Any],
                     **blob,
                 })
 
+        def deactivate(group: dict[str, Any], instance: dict[str, Any], row: int) -> None:
+            """Send a crossed-out row's cells as row_status N, values untouched."""
+            first = None
+            for field in instance.get("fields") or []:
+                index = address.get(
+                    f"{section['section_id']}|{group['group_id']}|{row}|{field['field_id']}")
+                if index is None or field.get("type") == "label":
+                    continue
+                slot = meta["fields"][index]
+                # Row 0 is the EDC's blank template: nothing is saved there yet.
+                if slot.get("field_id") is None \
+                        or (slot.get("record") or {}).get("table_row_number") == 0 \
+                        or _is_inactive(slot.get("record")):
+                    continue  # already inactive in the EDC
+                inactive[index] = (rescan_reason or (
+                    MARKED_REMARK if instance.get("crossed_out") else CROSSED_OUT_REMARK))
+                first = first or field
+            # No cells: a row the EDC doesn't have, so nothing to make inactive.
+            if first:
+                warnings.append(f"Row {row} of “{group.get('label') or 'Table'}” on "
+                                f"{meta['crfName']} is crossed out and will be sent as "
+                                "inactive. Check it against the page; choose Undo on that "
+                                "row to keep it active.")
+                changes.append({"crfName": meta["crfName"], "crfId": meta["crfId"],
+                                "field_id": None, "fieldName": ROW_STATUS_FIELD,
+                                "table_row_number": row,
+                                "key": first.get("key"),
+                                "label": f"{group.get('label') or 'Table'} — row {row} "
+                                         "crossed out (inactive)",
+                                "old": "", "new": ROW_INACTIVE})
+            elif instance.get("crossed_out") \
+                    and (section["section_id"], group["group_id"], row) not in already_inactive:
+                warnings.append(f"Row {row} of “{group.get('label') or 'Table'}” on "
+                                f"{meta['crfName']} is marked crossed out, but the EDC has no "
+                                "saved row to make inactive. Nothing was sent for it.")
+
+        def reactivate(group: dict[str, Any], instance: dict[str, Any], row: int) -> None:
+            """Send an inactive row's cells as row_status Y, with the values being saved."""
+            prefix = f"{section['section_id']}|{group['group_id']}|{row}|"
+            cells = {index for addr, index in address.items() if addr.startswith(prefix)
+                     and _is_inactive(meta["fields"][index].get("record"))
+                     and meta["fields"][index].get("field_id") is not None}
+            if not cells:
+                return
+            reactivated.update(cells)
+            first = next(iter(instance.get("fields") or []), {})
+            changes.append({"crfName": meta["crfName"], "crfId": meta["crfId"],
+                            "field_id": None, "fieldName": ROW_STATUS_FIELD,
+                            "table_row_number": row, "key": first.get("key"),
+                            "label": f"{group.get('label') or 'Table'} — row {row} "
+                                     "made active again",
+                            "old": ROW_INACTIVE, "new": ROW_ACTIVE})
+
         for field in section.get("fields") or []:
             key = f"{section['section_id']}.{field['field_id']}"
             place(field, key, f"{section['section_id']}||1|{field['field_id']}", None)
@@ -1018,6 +1165,25 @@ def build_save(definition: dict[str, Any], form: dict[str, Any],
                 # The printed row, not the display row: unfilled rows are dropped
                 # before display, and the EDC stores rows by position.
                 row = instance.get("source_instance") or instance["instance"]
+                prefix = f"{section['section_id']}|{group['group_id']}|{row}|"
+                in_edc = {addr[len(prefix):]: meta["fields"][index].get("value") or ""
+                          for addr, index in address.items() if addr.startswith(prefix)}
+                # The reviewer's own decision ("Mark crossed out", or its undo)
+                # stands over what the read found.
+                marked = instance.get("crossed_out")
+                if declared_dynamic(group["group_id"]) and (
+                        marked if isinstance(marked, bool)
+                        else row_crossed_out(instance.get("fields") or [], in_edc)):
+                    deactivate(group, instance, row)
+                    continue
+                if (section["section_id"], group["group_id"], row) in already_inactive:
+                    if instance.get("reactivate") is True:
+                        reactivate(group, instance, row)
+                    else:
+                        warnings.append(f"Row {row} of “{group.get('label') or 'Table'}” on "
+                                        f"{meta['crfName']} is inactive in the EDC and stays "
+                                        "inactive. To change that, choose Make row active on "
+                                        "that row.")
                 for field in instance.get("fields") or []:
                     key = (f"{section['section_id']}.{group['group_id']}."
                            f"{instance['instance']}.{field['field_id']}")
@@ -1063,7 +1229,7 @@ def build_save(definition: dict[str, Any], form: dict[str, Any],
             })
 
         structured = all(f.get("field_id") is not None for f in meta["fields"])
-        if not values and not new_cells:
+        if not values and not new_cells and not inactive and not reactivated:
             # Nothing on this CRF differs from the EDC: send nothing for it, not
             # even the page images.
             used_crops.update(k for k in crops if k.startswith(f"{section['section_id']}."))
@@ -1072,6 +1238,7 @@ def build_save(definition: dict[str, Any], form: dict[str, Any],
             slot = meta["fields"][index]
             changes.append({"crfName": meta["crfName"], "crfId": meta["crfId"],
                             "field_id": slot.get("field_id"), "fieldName": slot["fieldName"],
+                            "table_row_number": (slot.get("record") or {}).get("table_row_number"),
                             "key": keys.get(index), "label": labels.get(index) or slot["fieldName"],
                             "old": slot.get("value") or "", "new": value})
         for added in new_cells:
@@ -1090,9 +1257,19 @@ def build_save(definition: dict[str, Any], form: dict[str, Any],
             # section sequence — is layout, not data, and is not echoed back;
             # nor is the source crop, which travels in `images` alone. A
             # deployment still on bare names gets `fieldName` and `value`.
-            "fields": ([_save_field(field, values[field["index"]], remarks.get(field["index"]),
-                                    performed_by)
-                        for field in meta["fields"] if field["index"] in values]
+            "fields": ([{**_save_field(field, values.get(field["index"],
+                                                         _as_text(field.get("value"))),
+                                       (remarks.get(field["index"]) or REACTIVATED_REMARK)
+                                       if field["index"] in reactivated
+                                       else remarks.get(field["index"]), performed_by),
+                         **({ROW_STATUS_FIELD: ROW_ACTIVE} if field["index"] in reactivated
+                            else {})}
+                        for field in meta["fields"]
+                        if field["index"] in values or field["index"] in reactivated]
+                       + [{**_save_field(field, _as_text(field.get("value")),
+                                         inactive[field["index"]], performed_by),
+                           ROW_STATUS_FIELD: ROW_INACTIVE}
+                          for field in meta["fields"] if field["index"] in inactive]
                        if structured else
                        # Without field ids the EDC can only tell same-named fields
                        # apart by position, so this CRF goes as its full list, the

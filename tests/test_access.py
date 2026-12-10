@@ -311,3 +311,27 @@ def test_missing_forms_become_warnings():
     [both] = esource.missing_form_warnings(payload)  # one warning, not one per form
     assert both.startswith("2 forms") and "Urinalysis" in both and "12-lead ECG" in both
     assert esource.missing_form_warnings({"form": {}}) == []
+
+
+# --------------------------------------------------------------------------- sign-in page
+
+
+def test_a_password_in_the_address_is_removed():
+    c = client()
+    for response in (c.get("/?username=u&password=secret", follow_redirects=False),
+                     c.post("/", data={"password": "secret"}, follow_redirects=False)):
+        assert response.status_code == 303 and response.headers["location"] == "/"
+    page = c.get("/").text
+    assert 'id="login-form"' in page and 'method="post"' in page
+
+
+def test_a_password_in_the_address_is_not_logged():
+    import logging
+
+    import app  # noqa: F401  (installs the filter)
+
+    record = logging.LogRecord("uvicorn.access", logging.INFO, "", 0, '%s - "%s %s HTTP/%s" %d',
+                               ("127.0.0.1", "GET", "/?username=u&password=secret", "1.1", 200), None)
+    for rule in logging.getLogger("uvicorn.access").filters:
+        rule.filter(record)
+    assert "secret" not in record.getMessage()

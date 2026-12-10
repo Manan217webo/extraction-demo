@@ -959,7 +959,7 @@ html[data-density="compact"] .wh-doc-sub { display: none; }
 .wh-inbox-table { width: max-content; min-width: 100%; }
 /* The list is its own scrollport (overflow-x). A topbar offset would shove
    the header down onto the first row. Stick to the list instead. */
-.wh-inbox-table th { top: 0; z-index: 2; }
+.wh-inbox-table th, .wh-batch-table th { top: 0; z-index: 2; }
 
 /* ============================================================ dashboard */
 

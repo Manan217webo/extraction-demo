@@ -313,6 +313,8 @@ def _reading(row: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
     if row.get("corrected"):
         reading["corrected"] = True
         reading["struck_value"] = row.get("struck_value")
+        if row.get("struck_unsure"):
+            reading["struck_unsure"] = True
     if row.get("reads"):
         reading["reads"] = row["reads"]
         reading["agreed"] = bool(row.get("agreed"))

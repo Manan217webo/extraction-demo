@@ -1307,6 +1307,7 @@ function resetMapping() {
   flowEnd();
   state.header = null;
   state.payload = null;
+  state.inactiveRows = null;
   state.refined = null;
   state.refining = false;
   state.forms = [];
@@ -2540,11 +2541,150 @@ function addGroupRow(section, group) {
   }
 }
 
+/* Whether a dynamic-table row goes to the EDC as inactive: what the reviewer
+   chose, else whether every entry on it reads as struck out (the server's
+   row_crossed_out has the final say). */
+function rowCrossedOut(instance) {
+  if (typeof instance.crossed_out === "boolean") return instance.crossed_out;
+  let struck = false;
+  for (const field of instance.fields || []) {
+    if (field.row_name || field.type === "label") continue;
+    const reading = field.reading || {};
+    if ((field.value !== null && field.value !== "") || field.status === "edited"
+        || field.status === "manual" || reading.struck_unsure) return false;
+    if (reading.corrected) struck = struck || /[\p{L}\p{N}]/u.test(reading.struck_value || "");
+    else if ((field.source || {}).evidence) return false;
+  }
+  return struck;
+}
+
+/* The strip under a dynamic-table row that is, or may be, crossed out. It spans
+   the table, so it reads as the whole row rather than its first cell. Only for
+   rows the EDC already has: there is nothing else to make inactive. */
+function crossedOutStrip(group, instance, row, columnCount) {
+  const number = instance.source_instance || instance.instance;
+  // What the EDC itself says, once loadInactiveRows has asked it.
+  const inactive = Boolean(state.inactiveRows
+    && state.inactiveRows.has(`${group.group_id}|${number}`));
+  if (!group.dynamic || (number > (group.edc_rows || 0) && !inactive)) return null;
+  const crossed = rowCrossedOut(instance);
+  const pending = inactive && !crossed && instance.reactivate === true;
+  row.classList.toggle("is-crossed-out", crossed);
+  row.classList.toggle("is-inactive", inactive && !pending);
+  // Offered only where an entry reads as struck out (or may be) with nothing in
+  // its place; a clean row, or a plain correction, shows nothing.
+  const doubtful = (instance.fields || []).some((field) =>
+    (field.reading || {}).corrected && (field.value === null || field.value === ""));
+  const choice = crossed || doubtful || typeof instance.crossed_out === "boolean";
+  if (!choice && !inactive) return null;
+
+  const strip = document.createElement("tr");
+  strip.className = `crf-cross${crossed || inactive ? " is-crossed" : ""}`
+    + `${pending ? " is-reactivating" : ""}`;
+  strip.dataset.row = String(number);
+  const cell = document.createElement("td");
+  cell.colSpan = columnCount;
+  const inner = document.createElement("div");
+  inner.className = "crf-cross-in";
+  const text = document.createElement("span");
+  text.textContent = crossed
+    ? inactive
+      ? `Row ${number} is crossed out and inactive in the EDC`
+      : `Row ${number} is crossed out: the whole row is sent as inactive`
+    : inactive
+      ? pending
+        ? `Row ${number} will be made active when you submit`
+        : `Row ${number} is inactive in the EDC`
+      : `Some entries in row ${number} are crossed out`;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "btn btn-quiet crf-cross-btn";
+  button.textContent = crossed || pending ? "Undo"
+    : inactive ? "Make row active" : "Mark whole row crossed out";
+  button.setAttribute("aria-label", `${button.textContent}, row ${number}`);
+  button.addEventListener("click", () => {
+    if (state.reopenRequired) {
+      toast("This record is submitted. Choose Process again before changing it.");
+      return;
+    }
+    if (state.readOnly) return;
+    if (inactive && !crossed) {
+      instance.reactivate = !pending;
+    } else {
+      instance.crossed_out = !crossed;
+      delete instance.reactivate;
+    }
+    const layer = edc();
+    if (layer && layer.markDirty) layer.markDirty();
+    const scroller = row.closest(".crf-table-scroll");
+    const fresh = renderGroupTable(group, group.field_definitions || []);
+    const left = scroller.scrollLeft;
+    scroller.replaceWith(fresh);
+    fresh.scrollLeft = left;
+    const focus = fresh.querySelector(`.crf-cross[data-row="${number}"] .crf-cross-btn`);
+    if (focus) focus.focus({ preventScroll: true });
+    notifyFormChanged();
+  });
+  inner.append(text);
+  inner.append(button);
+  cell.appendChild(inner);
+  strip.appendChild(cell);
+  return strip;
+}
+
+/* Asks the EDC which table rows are inactive and shows it on their rows: another
+   document, or someone in the EDC, may have crossed them out. The strips are
+   swapped in place, so nothing being typed is disturbed. */
+async function loadInactiveRows() {
+  const id = state.docId;
+  if (!id || !state.payload) return;
+  let data;
+  try {
+    data = await api(`/api/docs/${encodeURIComponent(id)}/inactive-rows`);
+  } catch {
+    return; // only a notice: the review works without it
+  }
+  if (state.docId !== id || !state.payload || !data.checked) return;
+  state.inactiveRows = new Set(data.rows.map((r) => `${r.group_id}|${r.row}`));
+  (state.payload.form.sections || []).forEach((section) => (section.groups || []).forEach((group) => {
+    const table = els.extractedScroll.querySelector(
+      `.crf-table[data-group="${cssEscape(group.group_id)}"]`);
+    if (!table) return;
+    (group.instances || []).forEach((instance) => {
+      const number = instance.source_instance || instance.instance;
+      // Spent once submitted, so a later visit can't quietly bring back a row
+      // that has since been made inactive again.
+      if (state.reopenRequired || !state.inactiveRows.has(`${group.group_id}|${number}`)) {
+        delete instance.reactivate;
+      }
+      const row = table.querySelector(`tr[data-instance="${number}"]`);
+      if (!row) return;
+      const old = row.nextElementSibling;
+      if (old && old.classList.contains("crf-cross")) old.remove();
+      const strip = crossedOutStrip(group, instance, row, row.children.length);
+      if (strip) row.after(strip);
+    });
+  }));
+}
+
+/* A cell of a crossed-out row: what was written there, struck through. */
+function crossedOutCell(field) {
+  const box = document.createElement("div");
+  box.className = "field is-compact crf-struck";
+  box.dataset.key = field.key;
+  const written = field.value || (field.reading || {}).struck_value;
+  const text = document.createElement(written ? "s" : "span");
+  text.textContent = written || "—";
+  box.appendChild(text);
+  return box;
+}
+
 function renderGroupTable(group, columns) {
   const scroller = document.createElement("div");
   scroller.className = "crf-table-scroll";
   const table = document.createElement("table");
   table.className = "crf-table";
+  table.dataset.group = group.group_id;
 
   // A row_name column is printed text that identifies the row ("Pulse rate"),
   // not a value the site entered. Structured entry columns also have no
@@ -2592,16 +2732,21 @@ function renderGroupTable(group, columns) {
     const named = naming ? byId.get(naming.field_id) : null;
     heading.textContent =
       printed || (named && named.value) || `${group.row_label} ${instance.instance}`;
+    row.dataset.instance = String(instance.source_instance || instance.instance);
+    const strip = crossedOutStrip(group, instance, row, columns.length + 1);
+    const crossed = row.classList.contains("is-crossed-out");
     row.appendChild(heading);
 
     columns.forEach((column) => {
       const cell = document.createElement("td");
       const field = byId.get(column.field_id);
-      if (field) cell.appendChild(renderField(field, { compact: true }));
+      if (field && crossed) cell.appendChild(crossedOutCell(field));
+      else if (field) cell.appendChild(renderField(field, { compact: true }));
       else cell.classList.add("is-absent");
       row.appendChild(cell);
     });
     body.appendChild(row);
+    if (strip) body.appendChild(strip);
   });
 
   table.append(head, body);
@@ -3497,6 +3642,9 @@ els.loginForm.addEventListener("submit", async (event) => {
   }
 });
 
+// Disabled in the HTML until the handler above is in place.
+els.loginSubmit.disabled = false;
+
 els.logoutBtn.addEventListener("click", async () => {
   try {
     await api("/api/logout", { method: "POST" });
@@ -3753,6 +3901,7 @@ function applyReviewSnapshot(id, snap, bytes) {
   }
   if (state.payload) {
     renderForm(state.payload);
+    loadInactiveRows();
     els.formPicker.classList.add("hidden");
     els.formBody.classList.remove("hidden");
     const located = collectHighlights(state.payload.form)
@@ -3788,7 +3937,7 @@ window.ReviewCore = {
   selectField, rowFor, fieldByKey, allFields, rerenderField, refreshMetaFor,
   useAlternateRead, cutCrops, markSavedToEdc, resetSubmitButton,
   saveSession, saveSessionNow, cssEscape, formatDate, openReview,
-  lostLock, submittedNow, setReadOnly,
+  lostLock, submittedNow, setReadOnly, loadInactiveRows,
   STATUS_ICONS, ISSUE_TEXT, READING_ISSUES, CHECK_ISSUES, HARD_ISSUES,
 };
 

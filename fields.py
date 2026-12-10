@@ -408,7 +408,16 @@ def form_prompt(document: str, form: dict[str, Any], header: dict[str, Any],
                     f"row, however many there are (up to {group['max_instances']}); the "
                     f"same column repeats on each row with that row's own value. If a "
                     f"row is blank, leave that instance out; never renumber the rows "
-                    f"that follow it"
+                    f"that follow it. A row with entries struck through and "
+                    f"nothing written in their place is NOT blank: report each struck "
+                    f"cell, the row's serial number included, with `value` null, `corrected` true and the struck text in "
+                    f"`struck_value`. Judge every cell on its own: an entry is struck only "
+                    f"if a line passes through its own writing. A line through the next "
+                    f"cell, or one that stops at the cell's edge or box, does not strike "
+                    f"it — then report its value as usual with `corrected` false. Check "
+                    f"small entries in boxes, such as \"[1]\", especially: one unstruck "
+                    f"entry means the row is not crossed out. Dashes written as the entry (\"-----\") are not "
+                    f"a strike-through: never mark them `corrected`"
                 )
             elif group.get("positional_rows"):
                 # The EDC stores these rows by position and gives them no labels,
@@ -1201,6 +1210,11 @@ def reconcile(first: list[dict[str, Any]],
         other = others.pop(_address_key(row), None)
         other_value = other["value"] if other else None
         row["reads"] = 2
+        if row["value"] is None and other_value is None \
+                and row["corrected"] != bool(other and other["corrected"]):
+            # Only one read saw a strike-through: not enough to clear or
+            # deactivate anything in the EDC (visit_forms.cell_struck_out).
+            row["struck_unsure"] = True
         if _same_value(row["value"], other_value):
             row["agreed"] = True
             if other:

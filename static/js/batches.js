@@ -123,7 +123,7 @@
           h("div", { class: "wh-batch-card-foot" },
             h("span", null, h("strong", null, `${done}/${b.total || 0}`), " finished"),
             c.ready ? h("span", { class: "wh-good" }, `${c.ready} ready`) : null,
-            c.needs_input ? h("span", { class: "wh-warn" }, `${c.needs_input} need input`) : null,
+            c.needs_input ? h("span", { class: "wh-warn" }, `${c.needs_input} ${c.needs_input === 1 ? "needs" : "need"} input`) : null,
             c.failed ? h("span", { class: "wh-bad" }, `${c.failed} failed`) : null,
             b.skipped ? h("span", { class: "wh-muted" }, `${b.skipped} skipped`) : null,
             h("span", { class: "wh-grow" }),
@@ -276,11 +276,11 @@
     function celebrate() {
       const c = batch.counts || {};
       WH.clear(doneSlot).appendChild(
-        h("div", { class: ["wh-banner", c.failed ? "wh-banner--warn" : "wh-banner--success"], role: "status" },
-          ui.icon(c.failed ? "alert-triangle" : "check-circle", { size: 20 }),
+        h("div", { class: ["wh-banner", c.failed || c.needs_input ? "wh-banner--warn" : "wh-banner--success"], role: "status" },
+          ui.icon(c.failed || c.needs_input ? "alert-triangle" : "check-circle", { size: 20 }),
           h("div", null,
             h("strong", null, batch.cancelled ? "Batch cancelled" : "Batch finished"),
-            h("span", null, [c.ready && `${c.ready} ready for review`, c.needs_input && `${c.needs_input} need input`, c.failed && `${c.failed} failed`].filter(Boolean).join(" · ") || "Nothing left to do.")),
+            h("span", null, [c.ready && `${c.ready} ready for review`, c.needs_input && `${c.needs_input} ${c.needs_input === 1 ? "needs" : "need"} input`, c.failed && `${c.failed} failed`].filter(Boolean).join(" · ") || "Nothing left to do.")),
           c.ready ? h("a", { class: "btn btn-primary wh-btn wh-btn-sm", href: "#/inbox?status=ready" }, "Open reviews") : null));
       WH.announce("Batch finished");
     }
