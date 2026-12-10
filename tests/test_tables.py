@@ -785,6 +785,17 @@ def test_a_limit_the_edc_sets_after_the_read_still_holds_at_submit():
     assert "The EDC allows only 2 rows in CONMEDS: row 3 on this page can't be sent." in warnings
 
 
-def test_the_reader_reads_past_the_edc_limit_so_extra_rows_are_noticed():
-    group = _limited(3)["sections"][0].get("group") or _limited(3)["sections"][0]["groups"][0]
-    assert group["max_instances"] == 3 and group["read_rows"] == visit_forms.DYNAMIC_MAX_ROWS
+@pytest.mark.parametrize("maxrows", [3, 5, 500, 3000])
+def test_the_edc_s_number_is_the_only_row_limit(maxrows):
+    group = _limited(maxrows)["sections"][0]["group"]
+    assert group["max_instances"] == maxrows
+
+
+def test_without_an_edc_limit_every_row_is_taken():
+    definition = visit_forms.build_definition(_visit(_meds_crf(rows=1)), [])
+    sid, gid, ids = _ids(definition)
+    reads = [_read(sid, gid, n, ids["Medication"], f"Drug {n}") for n in range(1, 121)]
+    form = mapping.build_form(definition, reads, None)
+    assert len(form["sections"][0]["groups"][0]["instances"]) == 120
+    assert "table_overflow" not in form
+    assert len(_new_cells(definition, form)[0]) == 119

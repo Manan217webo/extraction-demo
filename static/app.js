@@ -2505,9 +2505,10 @@ function addGroupRow(section, group) {
   const instances = group.instances || (group.instances = []);
   const next = instances.reduce(
     (most, instance) => Math.max(most, instance.source_instance || instance.instance || 0), 0) + 1;
-  const limit = group.max_instances || 50;
-  if (next > limit) {
-    toast(`${group.edc_max_rows ? "The EDC" : "eSource"} allows only ${limit} ` +
+  // Only the EDC's own limit counts; a table it sets none on takes any number.
+  const limit = group.edc_max_rows ? group.max_instances : 0;
+  if (limit && next > limit) {
+    toast(`The EDC allows only ${limit} ` +
       `row${limit === 1 ? "" : "s"} in this table, so another can't be added.`, "error", 5000);
     return;
   }

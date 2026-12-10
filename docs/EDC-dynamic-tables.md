@@ -171,7 +171,8 @@ response. Returning the new ids would still help:
 
 ## 5. Limits
 
-eSource reads up to 50 rows per dynamic table (`DYNAMIC_TABLE_MAX_ROWS`). If
+The EDC's Max Rows (`maxrows`) is the only row limit; without one, eSource takes
+every row (`DYNAMIC_TABLE_MAX_ROWS`, 2000, only guards against a misread number). If
 the EDC has its own limit, send it as `vAttributes.max_rows`.
 
 ## Where this lives in eSource

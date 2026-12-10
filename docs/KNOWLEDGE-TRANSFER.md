@@ -230,7 +230,7 @@ optional Caddy for HTTPS. Railway config is in `railway.toml`.
 - [ ] `scripts/doctor.py "ICR/26/005" 00009 "All Applicable"` (or the client's own visit) passes
 
 **Settings added recently** (all optional): `MIN_UPLOAD_KB`, `REQUIRE_ESIGN`,
-`TOKEN_PRICES`, `DYNAMIC_TABLE_MAX_ROWS` (50), `EDC_NEW_ROWS` (off/send),
+`TOKEN_PRICES`, `DYNAMIC_TABLE_MAX_ROWS` (2000), `EDC_NEW_ROWS` (off/send),
 `EDC_PERFORMED_BY_FIELD` (iModifyBy).
 
 ---

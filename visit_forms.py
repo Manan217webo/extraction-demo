@@ -243,7 +243,10 @@ def is_structured(crf: dict[str, Any]) -> bool:
 # or "control_name": "Dynamic Table". The Cronos EDC sends "data-add-row": "Y"
 # (verified against cronosedc.dev, December 2026).
 
-DYNAMIC_MAX_ROWS = max(1, int(os.getenv("DYNAMIC_TABLE_MAX_ROWS") or 50))
+# How many rows a table takes is the EDC's to say (vAttributes maxrows). This is
+# only a guard for a table it sets no limit on: a misread row number, such as a
+# year and month, must not open that many rows on screen.
+DYNAMIC_MAX_ROWS = max(1, int(os.getenv("DYNAMIC_TABLE_MAX_ROWS") or 2000))
 
 
 def new_rows_enabled() -> bool:
@@ -525,10 +528,10 @@ def _structured_group(container: dict[str, Any], cells: list[dict[str, Any]],
         if sample is not None and column in ids:
             templates[ids[column]] = position[id(sample)]
     edc_max = _int(attributes.get("maxrows") or attributes.get("max_rows")) or None
-    if not dynamic or (edc_max or 0) > DYNAMIC_MAX_ROWS:
+    if not dynamic:
         edc_max = None
-    max_instances = (min(DYNAMIC_MAX_ROWS, max(row_count, edc_max or DYNAMIC_MAX_ROWS))
-                     if dynamic else (len(rows) or 1))
+    max_instances = (max(row_count, edc_max or DYNAMIC_MAX_ROWS) if dynamic
+                     else (len(rows) or 1))
     group = {
         "group_id": group_id,
         "label": container.get("field_name") or "Rows",
@@ -538,7 +541,6 @@ def _structured_group(container: dict[str, Any], cells: list[dict[str, Any]],
         # The EDC's own "Max Rows" (vAttributes maxrows) caps a dynamic table.
         "max_instances": max_instances,
         "edc_max_rows": edc_max,  # None: the EDC sets no limit, only ours applies
-        "read_rows": max(max_instances, DYNAMIC_MAX_ROWS) if dynamic else max_instances,
         "edc_rows": row_count,
         "dynamic": dynamic,
         "declared_rows": _int(attributes.get("rows")),
