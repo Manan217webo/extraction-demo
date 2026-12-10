@@ -741,3 +741,50 @@ def test_make_row_active_does_nothing_to_a_row_that_is_already_active():
     form["sections"][0]["groups"][0]["instances"][0]["reactivate"] = True
     body, _ = visit_forms.build_save(definition, form, {})
     assert all("row_status" not in c for c in body["crfs"][0]["fields"])
+
+
+# --------------------------------------------------------------------------- the EDC's row limit
+
+
+def _limited(maxrows, rows=1):
+    crf = _meds_crf(rows=rows)
+    crf["fields"][0]["vAttributes"] = json.dumps({"data-add-row": "Y", "maxrows": str(maxrows)})
+    return visit_forms.build_definition(_visit(crf), [])
+
+
+def test_rows_past_the_edc_limit_are_named_and_the_rest_still_go():
+    definition = _limited(3)
+    sid, gid, ids = _ids(definition)
+    reads = [_read(sid, gid, n, ids["Medication"], f"Drug {n}") for n in (1, 2, 3, 4, 5)]
+    form = mapping.build_form(definition, reads, None)
+    assert len(form["sections"][0]["groups"][0]["instances"]) == 3
+    assert form["table_overflow"][0]["message"] == (
+        "The EDC allows only 3 rows in CONMEDS: rows 4–5 on this page can't be sent.")
+    cells, _ = _new_cells(definition, form)
+    assert [c["value"] for c in cells] == ["Drug 2", "Drug 3"]
+
+
+def test_a_row_past_the_limit_is_caught_even_with_blank_rows_before_it():
+    definition = _limited(3)
+    sid, gid, ids = _ids(definition)
+    reads = [_read(sid, gid, n, ids["Medication"], f"Drug {n}") for n in (1, 5)]
+    form = mapping.build_form(definition, reads, None)
+    assert len(form["sections"][0]["groups"][0]["instances"]) == 1
+    assert "row 5 on this page" in form["table_overflow"][0]["message"]
+
+
+def test_a_limit_the_edc_sets_after_the_read_still_holds_at_submit():
+    free = visit_forms.build_definition(_visit(_meds_crf(rows=1)), [])
+    sid, gid, ids = _ids(free)
+    reads = [_read(sid, gid, n, ids["Medication"], f"Drug {n}") for n in (1, 2, 3)]
+    form = mapping.build_form(free, reads, None)
+    definition = _limited(2)
+    cells, _ = _new_cells(definition, form)
+    assert [c["value"] for c in cells] == ["Drug 2"]
+    _, warnings = visit_forms.build_save(definition, form, {})
+    assert "The EDC allows only 2 rows in CONMEDS: row 3 on this page can't be sent." in warnings
+
+
+def test_the_reader_reads_past_the_edc_limit_so_extra_rows_are_noticed():
+    group = _limited(3)["sections"][0].get("group") or _limited(3)["sections"][0]["groups"][0]
+    assert group["max_instances"] == 3 and group["read_rows"] == visit_forms.DYNAMIC_MAX_ROWS

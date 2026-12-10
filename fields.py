@@ -405,7 +405,7 @@ def form_prompt(document: str, form: dict[str, Any], header: dict[str, Any],
                     f"one instance per {group['row_label'].lower()} row filled in on "
                     f"the page, numbered by its position in that table — row 1 is "
                     f"instance 1, row 2 is instance 2, and so on. Read EVERY filled "
-                    f"row, however many there are (up to {group['max_instances']}); the "
+                    f"row, however many there are (up to {group.get('read_rows') or group['max_instances']}); the "
                     f"same column repeats on each row with that row's own value. If a "
                     f"row is blank, leave that instance out; never renumber the rows "
                     f"that follow it. A row with entries struck through and "

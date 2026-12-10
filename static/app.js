@@ -2337,7 +2337,7 @@ function renderForm(payload) {
   (form.table_overflow || []).forEach((t) => {
     inlineNotice(
       els.formSections,
-      `${t.section}: the page has entries up to row ${t.rows_read} of “${t.table}”, but the ` +
+      t.message || `${t.section}: the page has entries up to row ${t.rows_read} of “${t.table}”, but the ` +
         `EDC table has ${t.rows_available} row${t.rows_available === 1 ? "" : "s"}. Rows ` +
         "beyond that aren't shown and won't be sent — add the rows in the EDC and process " +
         "the document again."
@@ -2507,7 +2507,8 @@ function addGroupRow(section, group) {
     (most, instance) => Math.max(most, instance.source_instance || instance.instance || 0), 0) + 1;
   const limit = group.max_instances || 50;
   if (next > limit) {
-    toast(`This table holds at most ${limit} rows.`, "error", 4000);
+    toast(`${group.edc_max_rows ? "The EDC" : "eSource"} allows only ${limit} ` +
+      `row${limit === 1 ? "" : "s"} in this table, so another can't be added.`, "error", 5000);
     return;
   }
   const fields = (group.field_definitions || []).map((definition) => {

@@ -1254,7 +1254,10 @@ async def preflight(document_id: str, body: PreflightRequest, request: Request) 
                   if f.get("value") is not None and f.get("status") not in ("edited", "manual")
                   and set(f.get("issues") or []) & {"reads_disagree", "one_read_only", "low_confidence"}]
     missing = esource.missing_form_warnings(body.payload)
-    warnings = missing + warnings
+    # Rows of the page a table had no room for: never shown, so say it here too.
+    over = [str(t["message"]) for t in (body.payload.get("form") or {}).get("table_overflow") or []
+            if isinstance(t, dict) and t.get("message")]
+    warnings = missing + over + [w for w in warnings if w not in over]
     if open_flags:
         warnings = [f"{len(open_flags)} value(s) the AI was unsure of haven't been changed "
                     f"— make sure you checked them against the page: "

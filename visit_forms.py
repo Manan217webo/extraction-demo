@@ -259,6 +259,19 @@ def new_rows_enabled() -> bool:
     return (os.getenv("EDC_NEW_ROWS") or "off").strip().lower() == "send"
 
 
+def row_limit_message(table: str, limit: int, rows: Any, *, edc_limit: bool) -> str:
+    """Why rows past a dynamic table's limit can't be sent. `rows`: their numbers."""
+    over = sorted(rows)
+    many = len(over) > 1
+    if many and over[-1] - over[0] + 1 == len(over):
+        listed = f"{over[0]}–{over[-1]}"
+    else:
+        listed = ", ".join(str(n) for n in over)
+    return (f"{'The EDC' if edc_limit else 'eSource'} allows only {limit} "
+            f"row{'' if limit == 1 else 's'} in {table}: row{'s' if many else ''} {listed} "
+            f"on this page can't be sent.")
+
+
 def _flag(value: Any) -> Optional[bool]:
     if isinstance(value, bool):
         return value
@@ -511,6 +524,11 @@ def _structured_group(container: dict[str, Any], cells: list[dict[str, Any]],
         sample = next((by_cell[(row, column)] for row in rows if (row, column) in by_cell), None)
         if sample is not None and column in ids:
             templates[ids[column]] = position[id(sample)]
+    edc_max = _int(attributes.get("maxrows") or attributes.get("max_rows")) or None
+    if not dynamic or (edc_max or 0) > DYNAMIC_MAX_ROWS:
+        edc_max = None
+    max_instances = (min(DYNAMIC_MAX_ROWS, max(row_count, edc_max or DYNAMIC_MAX_ROWS))
+                     if dynamic else (len(rows) or 1))
     group = {
         "group_id": group_id,
         "label": container.get("field_name") or "Rows",
@@ -518,9 +536,9 @@ def _structured_group(container: dict[str, Any], cells: list[dict[str, Any]],
         # A dynamic table is read for as many rows as the page has; a fixed one
         # for the rows the EDC holds.
         # The EDC's own "Max Rows" (vAttributes maxrows) caps a dynamic table.
-        "max_instances": (min(DYNAMIC_MAX_ROWS, max(row_count, _int(attributes.get("maxrows")
-                                                                     or attributes.get("max_rows")) or DYNAMIC_MAX_ROWS))
-                          if dynamic else (len(rows) or 1)),
+        "max_instances": max_instances,
+        "edc_max_rows": edc_max,  # None: the EDC sets no limit, only ours applies
+        "read_rows": max(max_instances, DYNAMIC_MAX_ROWS) if dynamic else max_instances,
         "edc_rows": row_count,
         "dynamic": dynamic,
         "declared_rows": _int(attributes.get("rows")),
@@ -530,6 +548,7 @@ def _structured_group(container: dict[str, Any], cells: list[dict[str, Any]],
         # Server-side only (moved into the CRF's edc block by the caller).
         "_new_row": {"templates": templates, "last_row": last_row,
                      "edc_rows": row_count,
+                     "max_rows": max_instances, "edc_limit": bool(edc_max),
                      "declared": declared},
     }
     return group, labels, address
@@ -953,6 +972,8 @@ def build_save(definition: dict[str, Any], form: dict[str, Any],
         inactive: dict[int, str] = {}  # cells of crossed-out rows → their remark
         reactivated: set[int] = set()  # cells of inactive rows being made active again
         held: dict[str, set[int]] = {}  # table label → screen rows not sent
+        # (limit, whether it is the EDC's) → rows past what their table allows
+        over_limit: dict[tuple[int, bool], set[int]] = {}
         dynamic = {g["group_id"]: bool(g.get("dynamic")) for g in section.get("groups") or []}
         group_labels = {g["group_id"]: g.get("label") for g in section.get("groups") or []}
 
@@ -967,6 +988,10 @@ def build_save(definition: dict[str, Any], form: dict[str, Any],
             field_id, the EDC row number it should get, and new_row: true."""
             if field.get("value") in (None, ""):
                 return  # an empty cell of a new row is not sent
+            limit = growth.get("max_rows")
+            if limit and row > limit:
+                over_limit.setdefault((limit, bool(growth.get("edc_limit"))), set()).add(row)
+                return
             if not new_rows_enabled():
                 held.setdefault(growth.get("label") or "table", set()).add(row)
                 return
@@ -1190,6 +1215,10 @@ def build_save(definition: dict[str, Any], form: dict[str, Any],
                     place(field, key,
                           f"{section['section_id']}|{group['group_id']}|{row}|{field['field_id']}",
                           row, group["group_id"])
+
+        for (limit, edc_limit), rows_over in over_limit.items():
+            warnings.append(row_limit_message(meta["crfName"], limit, rows_over,
+                                              edc_limit=edc_limit))
 
         for label, rows_held in held.items():
             listed = ", ".join(str(n) for n in sorted(rows_held))
